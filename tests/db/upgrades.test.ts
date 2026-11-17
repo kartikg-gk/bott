@@ -1,10 +1,17 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import BetterSqlite3 from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensureSchema, SCHEMA_VERSION } from "../../src/db/schema.ts";
 import { SqliteDatabase } from "../../src/db/sqlite.ts";
 import { UPGRADES } from "../../src/db/upgrades.ts";
@@ -144,12 +151,36 @@ describe("upgrading a SQLite file from an older schema", () => {
     const path = olderFile(version);
     await open(path);
     const copies = readdirSync(join(path, "..")).filter((name) =>
-      /^gateway\.before-v21-\d+\.sqlite3$/.test(name),
+      /^gateway\.before-v21-\d+(-\d+)?\.sqlite3$/.test(name),
     );
     expect(copies).toHaveLength(1);
     const copy = new BetterSqlite3(join(path, "..", copies[0] as string), { readonly: true });
     try {
       expect(copy.pragma("user_version", { simple: true })).toBe(version);
+    } finally {
+      copy.close();
+    }
+  });
+
+  it("writes its copy under a name of its own when another process took the name first", async () => {
+    const path = olderFile(20);
+    const place = join(path, "..");
+    const now = 1_700_000_000_000;
+    const taken = join(place, `gateway.before-v21-${now}.sqlite3`);
+    writeFileSync(taken, "another process's copy");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      await open(path);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(readFileSync(taken, "utf8")).toBe("another process's copy");
+    const copies = readdirSync(place).filter((name) => name.startsWith("gateway.before-v21-"));
+    expect(copies).toHaveLength(2);
+    const own = copies.find((name) => join(place, name) !== taken) as string;
+    const copy = new BetterSqlite3(join(place, own), { readonly: true });
+    try {
+      expect(copy.pragma("user_version", { simple: true })).toBe(20);
     } finally {
       copy.close();
     }

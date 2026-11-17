@@ -1,4 +1,3 @@
-import { basename, dirname, extname, join } from "node:path";
 import type { Database } from "./database.js";
 import { SCHEMA_SQL } from "./schemaSql.js";
 import { SqliteDatabase } from "./sqlite.js";
@@ -35,17 +34,12 @@ async function mark(db: Database): Promise<void> {
 
 /**
  * Copies the file aside before its first upgrade step, as `<name>.before-v21-<ms><ext>` in the
- * same folder, so a step that goes wrong never costs the only copy.
+ * same folder (with `-<n>` added when another process took that name), so a step that goes
+ * wrong never costs the only copy.
  */
 async function keepCopy(file: SqliteDatabase): Promise<void> {
   if (file.path === "" || file.path === ":memory:") return;
-  const ext = extname(file.path);
-  const stem = basename(file.path, ext);
-  const target = join(
-    dirname(file.path),
-    `${stem}.before-v${SCHEMA_VERSION}-${Date.now()}${ext || ".sqlite3"}`,
-  );
-  await file.copyTo(target);
+  await file.copyAside(`before-v${SCHEMA_VERSION}-${Date.now()}`);
 }
 
 /**
