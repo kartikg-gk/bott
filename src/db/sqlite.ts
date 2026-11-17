@@ -1,5 +1,5 @@
-import { chmodSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 import BetterSqlite3 from "better-sqlite3";
 import { ConstraintError, type Database, inlineNulls, type Param, type Row } from "./database.js";
 
@@ -92,13 +92,30 @@ export class SqliteDatabase implements Database {
     }
   }
 
-  /** Writes a consistent copy of the whole file to `target`, readable by its owner only. */
-  async copyTo(target: string): Promise<void> {
-    await this.connection.backup(target);
-    try {
-      chmodSync(target, 0o600);
-    } catch {
-      // Some file systems keep no modes; the copy is there all the same.
+  /**
+   * Writes a consistent copy of the whole file beside it, as `<stem>.<tag><ext>`, readable by its
+   * owner only, and returns where. The name is taken with an exclusive create before anything
+   * is written; when it is taken already, `-1`, `-2` and so on are tried. Processes that start
+   * in the same millisecond each get a copy of their own instead of writing into one together.
+   */
+  async copyAside(tag: string): Promise<string> {
+    const ext = extname(this.path);
+    const stem = join(dirname(this.path), `${basename(this.path, ext)}.${tag}`);
+    for (let n = 0; ; n++) {
+      const target = `${stem}${n === 0 ? "" : `-${n}`}${ext || ".sqlite3"}`;
+      try {
+        closeSync(openSync(target, "wx", 0o600));
+      } catch (error) {
+        if ((error as { code?: unknown }).code === "EEXIST") continue;
+        throw error;
+      }
+      await this.connection.backup(target);
+      try {
+        chmodSync(target, 0o600);
+      } catch {
+        // Some file systems keep no modes; the copy is there all the same.
+      }
+      return target;
     }
   }
 
