@@ -143,7 +143,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       id: "fake",
       async *stream(req) {
         requests.push(req);
-        offered.push(req.tools.map((t) => t.name).filter((n) => /plugin|notes/.test(n)));
+        offered.push(req.tools.map((t) => t.name).filter((n) => /plugin|^notes_/.test(n)));
         const next = script.shift();
         if (!next) throw new Error("no scripted reply left");
         yield* next;

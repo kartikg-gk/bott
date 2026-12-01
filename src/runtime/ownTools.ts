@@ -5,6 +5,7 @@ import type { HostTool, HostToolCall } from "../agent/session.ts";
 import { errorOutput, type ToolOutput } from "../agent/tools.ts";
 import { type Bot, botRoot, MEMORY_FILES } from "../bots/bots.ts";
 import type { FolderMirror } from "../bots/folders.ts";
+import { NOTE_NAME, NoteError, NoteShelf, noteFile, SUMMARY_LIMIT } from "../bots/notes.ts";
 import type { Store } from "../store/store.ts";
 import { SkillError, SkillFolder } from "../web/skillFiles.ts";
 
@@ -12,6 +13,7 @@ import { SkillError, SkillFolder } from "../web/skillFiles.ts";
 export const NOTE_LIMIT = 64_000;
 
 const note = z.enum(MEMORY_FILES);
+const topic = z.string().regex(NOTE_NAME);
 
 const SCHEMAS = {
   update_own_bot: z
@@ -29,6 +31,19 @@ const SCHEMAS = {
       files: z.record(z.string(), z.string()),
     })
     .strict(),
+  list_notes: z.object({}).strict(),
+  read_note: z.object({ name: topic }).strict(),
+  write_note: z
+    .object({
+      name: topic,
+      text: z.string(),
+      summary: z
+        .string()
+        .min(1)
+        .max(SUMMARY_LIMIT * 4),
+    })
+    .strict(),
+  delete_note: z.object({ name: topic }).strict(),
 };
 
 type Name = keyof typeof SCHEMAS;
@@ -38,8 +53,10 @@ type Args = { [K in Name]: z.infer<(typeof SCHEMAS)[K]> };
 export const OWN_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(SCHEMAS));
 
 /**
- * The tools a bot uses on itself: its own description and instructions, its two note files and
- * its own skill packages. Every change waits for the person's decision; reading notes does not.
+ * The tools a bot uses on itself: its own description and instructions, its two always-loaded
+ * note files, its topic notes and its own skill packages. Changes to the always-loaded files,
+ * the bot itself and its skills wait for the person's decision; topic notes are ordinary writes
+ * that follow the session's policy, and reading needs no decision.
  */
 export function ownTools(): HostTool[] {
   return [
@@ -76,6 +93,42 @@ export function ownTools(): HostTool[] {
       readOnly: false,
       review: true,
     },
+    ...noteTools(),
+  ];
+}
+
+/** The tools over a bot's topic notes, which are read on demand rather than in every prompt. */
+export function noteTools(): HostTool[] {
+  return [
+    {
+      name: "list_notes",
+      description:
+        "List your topic notes with the line KNOWLEDGE.md keeps for each and their size. " +
+        "Notes are not in your prompt; read the one a task needs.",
+      input: SCHEMAS.list_notes,
+      readOnly: true,
+    },
+    {
+      name: "read_note",
+      description: "Read one of your topic notes by name.",
+      input: SCHEMAS.read_note,
+      readOnly: true,
+    },
+    {
+      name: "write_note",
+      description:
+        "Create or replace a topic note (name: lower-case words joined by hyphens, text up to " +
+        "64 KB) and set its one-line summary, which KNOWLEDGE.md lists so you know it exists. " +
+        "Put detail here instead of in KNOWLEDGE.md. Keep secrets out.",
+      input: SCHEMAS.write_note,
+      readOnly: false,
+    },
+    {
+      name: "delete_note",
+      description: "Remove a topic note and its line in KNOWLEDGE.md.",
+      input: SCHEMAS.delete_note,
+      readOnly: false,
+    },
   ];
 }
 
@@ -96,6 +149,20 @@ class Refused extends Error {}
 const say = (text: string): ToolOutput => ({ content: [{ type: "text", text }] });
 
 const notesOf = (ctx: OwnContext) => join(botRoot(ctx.stateDir, ctx.bot), "memory");
+
+/** Runs a change to the bot's topic notes against the current copy, then stores it. */
+async function onShelf<T>(ctx: OwnContext, change: (shelf: NoteShelf) => T): Promise<T> {
+  await ctx.folders?.fill(ctx.bot);
+  let result: T;
+  try {
+    result = change(new NoteShelf(notesOf(ctx)));
+  } catch (error) {
+    if (error instanceof NoteError) throw new Refused(error.message);
+    throw error;
+  }
+  await ctx.folders?.keep(ctx.bot);
+  return result;
+}
 
 const HANDLERS: { [K in Name]: (ctx: OwnContext, args: Args[K]) => Promise<string> } = {
   async update_own_bot({ store, bot }, args) {
@@ -125,6 +192,30 @@ const HANDLERS: { [K in Name]: (ctx: OwnContext, args: Args[K]) => Promise<strin
     await ctx.folders?.keep(ctx.bot);
     await ctx.mirror?.(args.file, args.text);
     return "Saved. Your next run reads the new note.";
+  },
+  async list_notes(ctx) {
+    await ctx.folders?.fill(ctx.bot);
+    return JSON.stringify({ notes: new NoteShelf(notesOf(ctx)).list() });
+  },
+  async read_note(ctx, args) {
+    await ctx.folders?.fill(ctx.bot);
+    const text = new NoteShelf(notesOf(ctx)).read(args.name);
+    if (text === null) throw new Refused(`No note named ${args.name}; list_notes shows them`);
+    return JSON.stringify({ name: args.name, text });
+  },
+  async write_note(ctx, args) {
+    const knowledge = await onShelf(ctx, (shelf) =>
+      shelf.write(args.name, args.text, args.summary),
+    );
+    await ctx.mirror?.(noteFile(args.name), args.text);
+    await ctx.mirror?.("KNOWLEDGE.md", knowledge);
+    return `Saved ${noteFile(args.name)} and its line in KNOWLEDGE.md.`;
+  },
+  async delete_note(ctx, args) {
+    const knowledge = await onShelf(ctx, (shelf) => shelf.remove(args.name));
+    if (knowledge === null) throw new Refused(`No note named ${args.name}; list_notes shows them`);
+    await ctx.mirror?.("KNOWLEDGE.md", knowledge);
+    return `Removed ${noteFile(args.name)} and its line in KNOWLEDGE.md.`;
   },
   async write_skill(ctx, args) {
     await ctx.folders?.fill(ctx.bot);
