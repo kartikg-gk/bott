@@ -42,6 +42,7 @@ import { memoryRoutes } from "./api/memory.ts";
 import { noteRoutes } from "./api/notes.ts";
 import { resourceRoutes } from "./api/resources.ts";
 import { runRoutes } from "./api/runs.ts";
+import { uploadRoutes } from "./api/uploads.ts";
 import { watcherRoutes } from "./api/watchers.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
 import type { ApiRouter, Ctx } from "./context.ts";
@@ -115,6 +116,7 @@ export function apiRouter(): ApiRouter {
   memoryRoutes(router);
   noteRoutes(router);
   browserViewRoutes(router);
+  uploadRoutes(router);
   return router;
 }
 
