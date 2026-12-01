@@ -5,6 +5,7 @@ import {
   type TranscriptEntry,
   textOf,
 } from "../transcript.ts";
+import { needsCacheMark } from "./caching.ts";
 import { endedEarly, isAbort, openStream, sseData, toolSchema } from "./http.ts";
 import type { FetchFn, ModelProvider, ProviderRequest, StreamEvent } from "./types.ts";
 
@@ -54,7 +55,7 @@ function toMessages(system: string, entries: TranscriptEntry[]): Json[] {
   return out;
 }
 
-function buildBody(req: ProviderRequest): Json {
+function buildBody(id: string, req: ProviderRequest): Json {
   const body: Json = {
     model: req.model,
     stream: true,
@@ -67,7 +68,14 @@ function buildBody(req: ProviderRequest): Json {
       function: { name: t.name, description: t.description, parameters: toolSchema(t) },
     }));
   }
-  if (req.cacheKey) body.prompt_cache_key = req.cacheKey;
+  if (req.cacheKey) {
+    body.prompt_cache_key = req.cacheKey;
+    if (id === "openrouter") {
+      // OpenRouter keeps requests with one session id on the provider that holds their cache.
+      body.session_id = req.cacheKey;
+      if (needsCacheMark(id, req.model)) body.cache_control = { type: "ephemeral" };
+    }
+  }
   return body;
 }
 
@@ -89,7 +97,7 @@ export function openAICompatibleProvider(options: OpenAICompatibleOptions): Mode
             "content-type": "application/json",
             authorization: `Bearer ${options.apiKey}`,
           },
-          body: JSON.stringify(buildBody(req)),
+          body: JSON.stringify(buildBody(options.id, req)),
           signal: req.signal,
         },
         options.apiKey,
@@ -127,6 +135,7 @@ export function openAICompatibleProvider(options: OpenAICompatibleOptions): Mode
             usage.input = Number(u.prompt_tokens ?? 0);
             usage.output = Number(u.completion_tokens ?? 0);
             usage.cacheRead = Number(details.cached_tokens ?? 0);
+            usage.cacheWrite = Number(details.cache_write_tokens ?? 0);
           }
           const choice = ((chunk.choices as Json[] | undefined) ?? [])[0];
           if (!choice) continue;
