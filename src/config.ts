@@ -49,7 +49,8 @@ export interface Config {
   provider: string | null;
   model: string;
   policy: Policy;
-  idleSeconds: number;
+  /** Seconds a conversation keeps its session; unset, it follows the provider's prompt cache. */
+  idleSeconds: number | undefined;
   approvalSeconds: number;
   workers: number | undefined;
   /** Days before finished message text, chat history and run records are dropped. */
@@ -116,7 +117,11 @@ export const SETTINGS: Setting[] = [
   { name: "ANTHROPIC_API_KEY", about: "Anthropic key for token mode" },
   { name: "OPENROUTER_API_KEY", about: "OpenRouter key for token mode" },
   { name: "BOTT_POLICY", about: "engine, ask, deny or auto: how tool calls are approved" },
-  { name: "BOTT_IDLE_SECONDS", about: "Seconds before an idle session is closed", example: "1800" },
+  {
+    name: "BOTT_IDLE_SECONDS",
+    about:
+      "Seconds a conversation keeps its session between messages; empty keeps it while the provider's prompt cache is warm",
+  },
   { name: "BOTT_APPROVAL_SECONDS", about: "Seconds an approval waits", example: "300" },
   { name: "BOTT_WORKERS", about: "Most runs or jobs at once" },
   {
@@ -341,7 +346,7 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
     provider,
     model: text(env, "BOTT_MODEL") ?? "",
     policy: choice(env, "BOTT_POLICY", POLICIES) ?? "ask",
-    idleSeconds: whole(env, "BOTT_IDLE_SECONDS", 1, 86_400 * 7) ?? 1800,
+    idleSeconds: whole(env, "BOTT_IDLE_SECONDS", 1, 86_400 * 7),
     approvalSeconds: whole(env, "BOTT_APPROVAL_SECONDS", 1, 3600) ?? 300,
     workers: whole(env, "BOTT_WORKERS", 1, 256),
     retentionDays: whole(env, "BOTT_RETENTION_DAYS", 1, 3650) ?? 7,

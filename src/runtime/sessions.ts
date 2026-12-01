@@ -5,7 +5,9 @@ import { basename, dirname, join } from "node:path";
 import type { ToolCall } from "../agent/engine.ts";
 import { buildSystem } from "../agent/instructions.ts";
 import { instructionGuard, type Policy } from "../agent/policy.ts";
+import { WARM_SECONDS, warmSeconds } from "../agent/providers/caching.ts";
 import type { ModelProvider } from "../agent/providers/types.ts";
+import { recap } from "../agent/recap.ts";
 import {
   AgentSession,
   type HostToolCall,
@@ -50,7 +52,12 @@ export interface RuntimeConfig {
   sessionsDir: string | null;
   policy: Policy;
   model: string;
-  idleSeconds: number;
+  /**
+   * Seconds a conversation keeps its session between messages. Left out, it lasts while the
+   * provider's prompt cache is likely still warm; after that the next message starts a new
+   * session that holds only a short recap.
+   */
+  idleSeconds?: number | undefined;
   /** How long an approval waits for an answer before it is denied; 300 when not given. */
   approvalSeconds?: number;
   /** Where bots' commands run; this machine when left out. */
@@ -165,6 +172,9 @@ class Live {
     readonly signature: string,
     readonly sessionFile: string | null,
     public touched: number,
+    /** The provider and model it was opened with, which decide how long it is kept. */
+    readonly provider: string,
+    readonly model: string,
   ) {
     void this.pump();
   }
@@ -214,7 +224,7 @@ export class SessionManager {
     private readonly providers: ProviderFactory,
     private readonly computers: ComputerFactory = makeComputer,
   ) {
-    const every = Math.max(1, Math.min(config.idleSeconds, SWEEP_SECONDS));
+    const every = Math.max(1, Math.min(config.idleSeconds ?? WARM_SECONDS, SWEEP_SECONDS));
     this.timer = setInterval(() => this.sweep(), every * 1000);
     this.timer.unref();
   }
@@ -563,11 +573,43 @@ export class SessionManager {
     }
   }
 
-  /** Closes sessions nobody has used for `idleSeconds`. */
+  /** Closes sessions nobody has used for as long as they keep (see `idleSeconds`). */
   sweep(now: number = this.now()): void {
     for (const [key, live] of this.live) {
-      if (!live.busy && now - live.touched > this.config.idleSeconds) this.live.delete(key);
+      if (!live.busy && now - live.touched > this.keepsFor(live.provider, live.model)) {
+        this.live.delete(key);
+      }
     }
+  }
+
+  /** How long a session on this provider and model is kept between messages. */
+  private keepsFor(provider: string | null, model: string | null): number {
+    return this.config.idleSeconds ?? warmSeconds(provider, model);
+  }
+
+  /**
+   * Moves a conversation whose session has gone unused for too long onto a new session that
+   * starts with a recap of the latest exchanges. A session file stays where it is, so the
+   * full conversation can still be resumed; a transcript held in memory is let go.
+   */
+  private async restartCold(route: Route, cached: Live | undefined): Promise<Route> {
+    const id = route.session;
+    if (id === null || cached?.busy) return route;
+    const last = cached?.touched ?? route.updated;
+    const provider = cached?.provider ?? route.provider;
+    const model = cached?.model ?? route.model ?? this.config.model;
+    if (this.now() - last <= this.keepsFor(provider, model)) return route;
+    const before = await this.storeFor(route.sessionFile).load(id);
+    if (before.length === 0) return route;
+    const next = randomUUID();
+    const sessionFile = await this.newFile(next);
+    await this.storeFor(sessionFile).replace(next, recap(before));
+    this.drop(sessionKey(id));
+    if (sessionFile === null) this.memory.forget(id);
+    // Whoever waits on the route's lock now shares it under the new session's name.
+    if (!this.locks.has(sessionKey(next)))
+      this.locks.set(sessionKey(next), this.lockFor(keyOf(route)));
+    return this.store.persistRoute(route, { session: next, sessionFile });
   }
 
   /** Notes which run the bot's browser belongs to while it works. */
@@ -702,6 +744,7 @@ export class SessionManager {
           this.locks.set(sessionKey(id), this.lockFor(keyOf(route)));
         route = await this.store.persistRoute(route, { session: id, sessionFile });
       }
+      route = await this.restartCold(route, this.live.get(sessionKey(route.session as string)));
       const id = route.session as string;
       const built = await this.build(bot);
       const cached = this.live.get(sessionKey(id));
@@ -715,6 +758,7 @@ export class SessionManager {
       const live = await this.create(bot, built, id, route.sessionFile, {
         model: route.model ?? this.config.model,
         route,
+        cacheKey: `conversation-${route.id}`,
       });
       this.live.set(sessionKey(id), live);
       return { live, route, bot };
@@ -782,7 +826,13 @@ export class SessionManager {
     built: Built,
     id: string,
     sessionFile: string | null,
-    opts: { model: string; policy?: Policy | undefined; route: Route; unattended?: boolean },
+    opts: {
+      model: string;
+      policy?: Policy | undefined;
+      route: Route;
+      unattended?: boolean;
+      cacheKey?: string;
+    },
   ): Promise<Live> {
     const provider = this.providers(bot, built.profile);
     const { route } = opts;
@@ -857,8 +907,17 @@ export class SessionManager {
         : { approvalSeconds: this.config.approvalSeconds }),
       ...(opts.unattended ? { unattended: true } : {}),
       thinking: opts.route.thinking ?? this.config.thinking,
+      cacheKey: opts.cacheKey,
     });
-    return new Live(session, bot.id, built.signature, sessionFile, this.now());
+    return new Live(
+      session,
+      bot.id,
+      built.signature,
+      sessionFile,
+      this.now(),
+      provider.id,
+      opts.model,
+    );
   }
 
   private storeFor(sessionFile: string | null): SessionStore {

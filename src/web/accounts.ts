@@ -25,7 +25,7 @@ export interface AccountGatewaysOptions {
   db: Database;
   policy: Policy;
   model: string;
-  idleSeconds: number;
+  idleSeconds?: number | undefined;
   approvalSeconds?: number;
   /** How hard models think when a conversation has not chosen; off when left out. */
   thinking?: string | undefined;

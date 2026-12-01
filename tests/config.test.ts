@@ -17,7 +17,7 @@ describe("reading the settings from the environment", () => {
     expect(config.databasePath).toBe(join(HOME, ".bott", "gateway.sqlite3"));
     expect(config.instance).toMatch(/^[0-9a-f]{32}$/);
     expect(config.policy).toBe("ask");
-    expect(config.idleSeconds).toBe(1800);
+    expect(config.idleSeconds).toBeUndefined();
     expect(config.approvalSeconds).toBe(300);
     expect(config.retentionDays).toBe(7);
     expect(config.thinking).toBeUndefined();

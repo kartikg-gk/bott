@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WARM_SECONDS } from "../../src/agent/providers/caching.ts";
 import type {
   ModelProvider,
   ProviderRequest,
   StreamEvent,
 } from "../../src/agent/providers/types.ts";
+import { RECAP_NOTE } from "../../src/agent/recap.ts";
 import { THINKING_BUDGETS } from "../../src/agent/thinking.ts";
 import { emptyUsage, textOf } from "../../src/agent/transcript.ts";
 import { type Bot, botRoot } from "../../src/bots/bots.ts";
@@ -62,7 +64,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
   });
 
-  async function setup(hosted = false) {
+  async function setup(hosted = false, extra: Partial<RuntimeConfig> = {}) {
     const { db } = database(kind);
     open.push(db);
     now = 1_800_000_000;
@@ -76,6 +78,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       policy: "auto",
       model: "m",
       idleSeconds: 60,
+      ...extra,
     };
     const manager = (factory: (bot: Bot) => ModelProvider) => {
       const made = new SessionManager(config, store, factory);
@@ -368,13 +371,14 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     ]);
   });
 
-  it("idle sessions are closed after idleSeconds", async () => {
+  it("BOTT_IDLE_SECONDS sets how long a conversation keeps its session", async () => {
     const { store, manager } = await setup(true);
-    const { factory, requests } = scripted("noted", "still here");
+    const { factory, requests } = scripted("noted", "still here", "again");
     const sessions = manager(factory);
     const route = await store.conversation(1, 1);
     await sessions.prompt(route, "keep this");
     const first = await sessions.sessionFor(route);
+    const firstId = (await store.getRoute(route.id))?.session;
     expect((await store.getRoute(route.id))?.sessionFile).toBeNull();
 
     now += 30;
@@ -386,8 +390,105 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     const second = await sessions.sessionFor(route);
     expect(second).not.toBe(first);
     await sessions.prompt(route, "and now?");
-    expect(said(requests[1]?.req as ProviderRequest)).toEqual(["keep this", "noted", "and now?"]);
+    const kept = await store.getRoute(route.id);
+    expect(kept?.session).not.toBe(firstId);
+    expect(said(requests[1]?.req as ProviderRequest)).toEqual([
+      `${RECAP_NOTE}keep this`,
+      "noted",
+      "and now?",
+    ]);
+    // The recapped session goes on as one session while it is in use.
+    now += 30;
+    await sessions.prompt(route, "more");
+    expect((await store.getRoute(route.id))?.session).toBe(kept?.session);
   });
+
+  it("without BOTT_IDLE_SECONDS a session lasts while the provider's cache is warm", async () => {
+    const { store, manager } = await setup(true, { idleSeconds: undefined });
+    const { factory, requests } = scripted("one", "two", "three");
+    const sessions = manager(factory);
+    const route = await store.conversation(1, 1);
+    await sessions.prompt(route, "first");
+    const id = (await store.getRoute(route.id))?.session;
+
+    now += WARM_SECONDS - 10;
+    sessions.sweep();
+    await sessions.prompt(route, "second");
+    expect((await store.getRoute(route.id))?.session).toBe(id);
+    expect(said(requests[1]?.req as ProviderRequest)).toEqual(["first", "one", "second"]);
+
+    now += WARM_SECONDS + 1;
+    sessions.sweep();
+    await sessions.prompt(route, "third");
+    expect((await store.getRoute(route.id))?.session).not.toBe(id);
+    expect(said(requests[2]?.req as ProviderRequest)).toEqual([
+      `${RECAP_NOTE}first`,
+      "one",
+      "second",
+      "two",
+      "third",
+    ]);
+  });
+
+  it("a cold conversation starts a recapped session file and keeps the old one", async () => {
+    const { store, manager } = await setup(false, { idleSeconds: undefined });
+    const { factory, requests } = scripted("noted", "back again");
+    const route = await store.conversation(1, 1);
+    await manager(factory).prompt(route, "remember the plan");
+    const before = await store.getRoute(route.id);
+    const oldText = readFileSync(before?.sessionFile as string, "utf8");
+
+    // A restarted server has no session loaded; when the route was last used still counts.
+    now += WARM_SECONDS + 5;
+    const restarted = manager(factory);
+    await restarted.prompt(route, "what was it?");
+    const after = await store.getRoute(route.id);
+    expect(after?.session).not.toBe(before?.session);
+    expect(after?.sessionFile).not.toBe(before?.sessionFile);
+    expect(readFileSync(before?.sessionFile as string, "utf8")).toBe(oldText);
+    expect(readFileSync(after?.sessionFile as string, "utf8")).toContain("remember the plan");
+    expect(said(requests[1]?.req as ProviderRequest)).toEqual([
+      `${RECAP_NOTE}remember the plan`,
+      "noted",
+      "what was it?",
+    ]);
+    expect((await store.saved(after?.session as string))?.sessionFile).toBe(after?.sessionFile);
+  });
+
+  it("a restarted server picks up a warm conversation where it was", async () => {
+    const { store, manager } = await setup(false, { idleSeconds: undefined });
+    const { factory, requests } = scripted("noted", "still on it");
+    const route = await store.conversation(1, 1);
+    await manager(factory).prompt(route, "start");
+    const before = await store.getRoute(route.id);
+    now += 60;
+    await manager(factory).prompt(route, "go on");
+    expect((await store.getRoute(route.id))?.session).toBe(before?.session);
+    expect(said(requests[1]?.req as ProviderRequest)).toEqual(["start", "noted", "go on"]);
+  });
+
+  it("turns of one conversation send the same system text, tools and cache key", async () => {
+    const { store, manager } = await setup(false, { idleSeconds: undefined });
+    const { factory, requests } = scripted("a", "b", "c");
+    const sessions = manager(factory);
+    const route = await store.conversation(1, 1);
+    await sessions.prompt(route, "one");
+    now += 10;
+    await sessions.prompt(route, "two");
+    now += WARM_SECONDS + 1;
+    await sessions.prompt(route, "three");
+    const [first, second, third] = requests.map((r) => r.req);
+    expect(second?.system).toBe(first?.system);
+    expect(second?.tools.map((t) => t.name)).toEqual(first?.tools.map((t) => t.name));
+    expect(second?.messages.slice(0, first?.messages.length)).toEqual(first?.messages);
+    // A new session for the same conversation keeps the key, so the provider can reuse
+    // what it cached for the system text and tools.
+    expect(first?.cacheKey).toBeTruthy();
+    expect(second?.cacheKey).toBe(first?.cacheKey);
+    expect(third?.cacheKey).toBe(first?.cacheKey);
+    expect(third?.system).toBe(first?.system);
+  });
+
   const EARLIER =
     '{"type":"session","version":3,"id":"old"}\n{"type":"message","message":{"role":"user","content":"hi"}}\n';
 
