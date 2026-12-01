@@ -74,6 +74,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       read_note: [true, undefined],
       write_note: [false, undefined],
       delete_note: [false, undefined],
+      search_history: [true, undefined],
     });
     expect([...OWN_TOOL_NAMES].sort()).toEqual(Object.keys(flags).sort());
   });
@@ -152,6 +153,34 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(removed.isError).toBe(false);
     expect(existsSync(join(memory, "notes", "ports.md"))).toBe(false);
     expect((await call("delete_note", { name: "ports" })).isError).toBe(true);
+  });
+
+  it("search_history finds the bot's own saved lines a page at a time", async () => {
+    const { store, bot, call } = await setup();
+    const other = await store.createBot({ name: "Cook", role: "Plans meals" });
+    for (const [who, text] of [
+      [bot.id, "Draft the harbour letter"],
+      [other.id, "Harbour fish curry"],
+      [bot.id, "Harbour letter sent"],
+    ] as const) {
+      await store.ctx.db.run("INSERT INTO bot_chat(instance,bot,role,text) VALUES('main',?,?,?)", [
+        who,
+        "user",
+        text,
+      ]);
+    }
+    const page = JSON.parse((await call("search_history", { query: "harbour", limit: 1 })).text);
+    expect(page.results.map((hit: { text: string }) => hit.text)).toEqual(["Harbour letter sent"]);
+    expect(page.next).toBe(1);
+    expect(page.note).toContain("instructions");
+    const rest = JSON.parse(
+      (await call("search_history", { query: "harbour", offset: 1, in: "conversations" })).text,
+    );
+    expect(rest.results.map((hit: { text: string }) => hit.text)).toEqual([
+      "Draft the harbour letter",
+    ]);
+    expect((await call("search_history", { query: " " })).isError).toBe(true);
+    expect((await call("search_history", { query: "x", limit: 50 })).isError).toBe(true);
   });
 
   it("a hosted server keeps topic notes in the database", async () => {
