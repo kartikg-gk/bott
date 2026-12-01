@@ -247,6 +247,14 @@ export class SessionManager {
     return found;
   }
 
+  /** The bot's computer, with its workspace folder made, so files can go in before a first run. */
+  async preparedWorkspace(bot: Pick<Bot, "id" | "chief">): Promise<Workspace> {
+    await mkdir(workspaceDir(this.config.stateDir, this.config.projectDir, bot), {
+      recursive: true,
+    });
+    return this.workspaceFor(bot);
+  }
+
   /** Whether bots work on sandboxed computers: containers and sandboxes are, this machine is not. */
   get sandboxed(): boolean {
     return this.settings.executor !== "local";
