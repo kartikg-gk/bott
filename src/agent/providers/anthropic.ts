@@ -63,6 +63,27 @@ function toMessages(entries: TranscriptEntry[]): Json[] {
   return out;
 }
 
+/**
+ * Marks the last block of the newest message as a cache breakpoint, so the next request in
+ * the conversation reads everything up to here from the cache. Thinking blocks cannot carry a
+ * mark, so the nearest block before them does.
+ */
+function markNewest(messages: Json[]): void {
+  const content = messages.at(-1)?.content as Json[] | undefined;
+  if (!content) return;
+  for (let i = content.length - 1; i >= 0; i--) {
+    const block = content[i] as Json;
+    if (block.type === "thinking" || block.type === "redacted_thinking") continue;
+    content[i] = { ...block, cache_control: { type: "ephemeral" } };
+    return;
+  }
+}
+
+/**
+ * The API reads a request as tools, then system, then messages. Two cache breakpoints follow
+ * that order: one on the system text, which covers the tools and system and stays the same for
+ * the whole conversation, and one on the newest message, which moves forward each turn.
+ */
 function buildBody(req: ProviderRequest): Json {
   const body: Json = {
     model: req.model,
@@ -86,6 +107,7 @@ function buildBody(req: ProviderRequest): Json {
       input_schema: toolSchema(t),
     }));
   }
+  if (req.cacheKey) markNewest(body.messages as Json[]);
   if (req.thinking) {
     body.thinking = { type: "enabled", budget_tokens: req.thinking.budgetTokens };
     body.max_tokens = Math.max(DEFAULT_MAX_TOKENS, req.thinking.budgetTokens + 4096);
@@ -219,6 +241,11 @@ export function anthropicProvider(options: AnthropicOptions): ModelProvider {
               const delta = (event.delta ?? {}) as Json;
               const u = (event.usage ?? {}) as Json;
               if (u.output_tokens !== undefined) usage.output = Number(u.output_tokens);
+              // These counts are running totals, so a later one replaces the first.
+              if (u.cache_read_input_tokens !== undefined)
+                usage.cacheRead = Number(u.cache_read_input_tokens);
+              if (u.cache_creation_input_tokens !== undefined)
+                usage.cacheWrite = Number(u.cache_creation_input_tokens);
               if (typeof delta.stop_reason === "string") stop = STOP[delta.stop_reason] ?? "end";
               break;
             }
