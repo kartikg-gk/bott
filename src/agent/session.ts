@@ -114,6 +114,11 @@ export interface SessionOptions {
   steers?: (call: ToolCall) => boolean;
   /** How hard the model thinks before answering: off, minimal, low, medium, high, xhigh or max. */
   thinking?: string | null | undefined;
+  /**
+   * What the provider files this conversation's cached prompt under; the session id when left
+   * out. One that outlives the session lets a new session reuse what an earlier one cached.
+   */
+  cacheKey?: string | undefined;
 }
 
 /** Why a call that needs approval is refused in an unattended run. */
@@ -413,7 +418,7 @@ export class AgentSession {
             : decide(call);
         },
         beforeModelRequest: (messages) => this.compactIfFull(messages, text),
-        cacheKey: this.opts.id,
+        cacheKey: this.opts.cacheKey ?? this.opts.id,
         thinking: thinkingFor(this.opts.thinking),
       })) {
         if (event.type === "message_end") {
