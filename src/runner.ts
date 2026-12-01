@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { UNTRUSTED } from "./apps/http.ts";
 import { Lease } from "./db/leases.ts";
 import { BotBusy, type SessionManager } from "./runtime/sessions.ts";
 import type { Sink } from "./runtime/sink.ts";
@@ -27,6 +28,14 @@ const NOTES_SECONDS = 300;
 
 const REFUSED = "Another runner holds this instance; stop it or wait for its hold to run out";
 const TAKEN_OVER = "Another runner took this instance over after this one's hold ran out";
+
+/** Looks at connected apps for news and raises events; set where an account's apps are known. */
+export interface WatchHook {
+  /** Checks the watchers that are due. Aborting `signal` stops the requests still going. */
+  poll(signal: AbortSignal): Promise<void>;
+  /** What a watcher wrote down about the item behind a delivery, if anything. */
+  note(event: string, delivery: string): Promise<string | null>;
+}
 
 export interface RunnerOptions {
   /** Its clock is the runner's clock, for claims and both holds. */
@@ -57,6 +66,8 @@ export interface RunnerOptions {
   retentionDays?: number;
   /** The bots' nightly notes tidy-up; looked at every few minutes, one pass at a time. */
   tidy?: TidyPass;
+  /** App watchers polled alongside the jobs; none when left out. */
+  watch?: WatchHook;
 }
 
 /** Runs the notes tidy-ups that are due; stopping `signal` ends the pass early. */
@@ -105,7 +116,7 @@ export async function runRunner(opts: RunnerOptions): Promise<void> {
 /** One instance a runner can cover: its store, sessions and where answers go. */
 export type RunnerTarget = Pick<
   RunnerOptions,
-  "store" | "sessions" | "sink" | "instance" | "wrap" | "tidy"
+  "store" | "sessions" | "sink" | "instance" | "wrap" | "tidy" | "watch"
 >;
 
 export interface RunnersOptions
@@ -228,6 +239,9 @@ class Runner {
   private notesLooked = Number.NEGATIVE_INFINITY;
   /** The notes tidy-up pass in progress, if any. */
   private notes: { controller: AbortController; done: Promise<void> } | undefined;
+  /** The watcher poll still going, if any; one at a time. */
+  private polling: Promise<void> | null = null;
+  private readonly pollStop = new AbortController();
 
   constructor(private readonly opts: RunnerOptions) {
     this.store = opts.store;
@@ -261,6 +275,7 @@ class Runner {
     await this.watch();
     await this.tidy();
     this.tidyNotes();
+    this.pollApps();
     const room = (this.opts.workers ?? Number.POSITIVE_INFINITY) - this.active.size;
     if (room <= 0) return;
     const now = this.store.ctx.clock();
@@ -320,8 +335,23 @@ class Runner {
     this.notes = entry;
   }
 
+  /** Starts a look at the app watchers unless one is still going; its failures are logged. */
+  private pollApps(): void {
+    const hook = this.opts.watch;
+    if (!hook || this.polling) return;
+    this.polling = hook
+      .poll(this.pollStop.signal)
+      .catch((error: unknown) => {
+        console.warn("App watchers could not be checked:", error);
+      })
+      .finally(() => {
+        this.polling = null;
+      });
+  }
+
   /** Waits for every running job, still renewing the holds and watching for cancellations. */
   async drain(): Promise<void> {
+    await this.polling;
     while (this.active.size > 0 || this.notes) {
       const notes = this.notes?.done ?? Promise.resolve();
       await Promise.race([Promise.all([this.settled(), notes]), this.pause()]);
@@ -366,8 +396,10 @@ class Runner {
     for (const running of this.active.values()) this.halt(running, "interrupted");
     const notes = this.notes;
     notes?.controller.abort();
+    this.pollStop.abort();
     await this.settled();
     await notes?.done;
+    await this.polling;
     if (this.lost) return;
     await this.store.releaseScheduler(this.owner).catch(() => {});
     await this.lease.release().catch(() => {});
@@ -432,9 +464,10 @@ class Runner {
         if (delegation === null) throw new BotBusy();
       }
       const conversation = route;
+      const task = await this.taskFor(job);
       const work = () =>
         traced("job", () =>
-          sessions.background(conversation, bot, job.task, {
+          sessions.background(conversation, bot, task, {
             readOnly: false,
             signal: running.controller.signal,
             unattended: true,
@@ -486,6 +519,22 @@ class Runner {
       }
     }
     await store.finishJob(job.id, status, answer.slice(0, MAX_ANSWER), { claimedAt });
+  }
+
+  /** The job's task, plus what woke it when an event did. */
+  private async taskFor(job: ClaimedJob): Promise<string> {
+    if (!job.wakeup) return job.task;
+    const { event, delivery } = job.wakeup;
+    const note = await this.opts.watch?.note(event, delivery).catch(() => null);
+    const woken = `This run was woken by event "${event}" (delivery ${delivery}).`;
+    return `${job.task}
+
+${woken}${
+  note
+    ? `
+${UNTRUSTED}${note}`
+    : ""
+}`;
   }
 
   /** Logs the answer on the conversation and sends it. */

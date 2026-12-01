@@ -655,6 +655,56 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(wakeup).toMatchObject({ status: "completed", claimed: NOW, finished: NOW });
   });
 
+  it("a woken job is told which event woke it, with the watcher's note", async () => {
+    const { db, sessions, store, sink, prompts, addJob } = await setup(["read it"]);
+    await addJob({ spec: "event:mail", first: null });
+    await receiveWakeup(db, "main", 1, "mail", "m-7", NOW);
+    const polls: number[] = [];
+    await runRunner({
+      store,
+      sessions,
+      sink,
+      instance: "main",
+      once: true,
+      poll: POLL,
+      owner: "runner-a",
+      watch: {
+        poll: async () => {
+          polls.push(1);
+        },
+        note: async (event, delivery) =>
+          event === "mail" && delivery === "m-7" ? "New mail from ann@example.com" : null,
+      },
+    });
+    expect(polls).toEqual([1]);
+    const prompt = prompts.at(-1) ?? "";
+    expect(prompt).toContain("check the build");
+    expect(prompt).toContain('event \\"mail\\"');
+    expect(prompt).toContain("m-7");
+    expect(prompt).toContain("New mail from ann@example.com");
+  });
+
+  it("a failing watcher poll does not stop the runner", async () => {
+    const { store, sessions, sink, addJob } = await setup(["done"]);
+    const id = await addJob();
+    await runRunner({
+      store,
+      sessions,
+      sink,
+      instance: "main",
+      once: true,
+      poll: POLL,
+      owner: "runner-a",
+      watch: {
+        poll: async () => {
+          throw new Error("provider down");
+        },
+        note: async () => null,
+      },
+    });
+    expect((await store.job(id))?.lastStatus).toBe("completed");
+  });
+
   it("stopping the runner interrupts its running job and releases its hold", async () => {
     const { db, store, sink, addJob, loop, hung } = await setup([HANG]);
     const id = await addJob();

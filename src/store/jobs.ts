@@ -50,6 +50,8 @@ export interface JobChanges {
 /** A job `claimDue` marked running, with the run times it had before the claim. */
 export interface ClaimedJob extends Job {
   before: { nextRun: number | null; lastRun: number | null };
+  /** For an event job, the wake-up this claim took off the queue. */
+  wakeup?: { event: string; delivery: string };
 }
 
 /** Gives a job's next run after a time, or null when it does not repeat. */
@@ -210,12 +212,26 @@ export async function claimDue(
         [now, ...key],
       );
       if (taken === 0) continue;
-      await db.run(
-        "UPDATE job_wakeups SET status='running',claimed=? WHERE id=(SELECT id FROM job_wakeups " +
-          "WHERE instance=? AND job=? AND status='queued' ORDER BY id LIMIT 1)",
-        [now, instance, found.id],
+      // The job is held by this claim now, so its oldest queued wake-up is this claim's alone.
+      const [next] = await db.query(
+        "SELECT id,event,delivery FROM job_wakeups WHERE instance=? AND job=? AND status='queued' " +
+          "ORDER BY id LIMIT 1",
+        [instance, found.id],
       );
-      claimed.push({ ...found, running: true, lastRun: now, before });
+      if (next) {
+        await db.run(
+          "UPDATE job_wakeups SET status='running',claimed=? WHERE id=? AND status='queued'",
+          [now, Number(next.id)],
+        );
+      }
+      const wakeup = next ? { event: String(next.event), delivery: String(next.delivery) } : null;
+      claimed.push({
+        ...found,
+        running: true,
+        lastRun: now,
+        before,
+        ...(wakeup ? { wakeup } : {}),
+      });
       busy.add(found.bot);
       continue;
     }

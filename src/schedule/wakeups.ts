@@ -38,7 +38,8 @@ export async function setAutomation(db: Database, instance: string, on: boolean)
  * receipt is the deduplication: only the first delivery of an ID goes on. Gives "off" while
  * automation is off, "duplicate" for a delivery already seen and "unknown" when no active job
  * waits on that event. Throws for a malformed name or delivery ID, or when the queue is full
- * (the receipt is dropped then, so the same delivery can be sent again).
+ * (the receipt is dropped then, so the same delivery can be sent again). With `bot`, only that
+ * bot's jobs are woken.
  */
 export async function receiveWakeup(
   db: Database,
@@ -47,6 +48,7 @@ export async function receiveWakeup(
   name: string,
   delivery: string,
   now: number = Date.now() / 1000,
+  opts: { bot?: string } = {},
 ): Promise<"queued" | "duplicate" | "off" | "unknown"> {
   if (typeof name !== "string" || !EVENT_NAME.test(name)) {
     throw new Error("Give an event name of lowercase letters, digits, dots or dashes");
@@ -69,9 +71,10 @@ export async function receiveWakeup(
       )
     )[0]?.n ?? 0,
   );
+  const forBot = opts.bot === undefined ? "" : " AND bot=?";
   const targets = await db.query(
-    "SELECT id FROM jobs WHERE instance=? AND actor=? AND status='active' AND spec=?",
-    [instance, actor, `event:${name}`],
+    `SELECT id FROM jobs WHERE instance=? AND actor=? AND status='active' AND spec=?${forBot}`,
+    [instance, actor, `event:${name}`, ...(opts.bot === undefined ? [] : [opts.bot])],
   );
   if (queued + targets.length > MAX_QUEUED) {
     await db.run(
