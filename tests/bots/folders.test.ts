@@ -122,6 +122,40 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(existsSync(join(root, "skills", "ok"))).toBe(false);
   });
 
+  it("keeps topic notes as rows under notes/ and lays them back out", async () => {
+    const { db, bot, mirror, root } = await setup();
+    mkdirSync(join(root, "memory", "notes"), { recursive: true });
+    writeFileSync(join(root, "memory", "notes", "ports.md"), "Panaji");
+    writeFileSync(join(root, "memory", "notes", "boats.md"), "Dhows");
+    writeFileSync(join(root, "memory", "notes", "Bad Name.md"), "skipped");
+    await mirror.keep(bot);
+    const stored = async () => (await rows(db, "bot_memory")).map((row) => [row.file, row.content]);
+    expect(await stored()).toEqual([
+      ["notes/boats.md", "Dhows"],
+      ["notes/ports.md", "Panaji"],
+    ]);
+    rmSync(join(root, "memory", "notes", "boats.md"));
+    await mirror.keep(bot);
+    expect(await stored()).toEqual([["notes/ports.md", "Panaji"]]);
+    // Hidden settings rows beside the notes are neither laid out nor dropped.
+    await db.run("INSERT INTO bot_memory VALUES('main',?,'.tidy','{}',1)", [bot.id]);
+    await db.run("INSERT INTO bot_memory VALUES('main',?,'notes/../x.md','bad',1)", [bot.id]);
+    rmSync(join(root, "memory"), { recursive: true });
+    mkdirSync(join(root, "memory", "notes"), { recursive: true });
+    writeFileSync(join(root, "memory", "notes", "stale.md"), "gone elsewhere");
+    await mirror.fill(bot);
+    expect(readFileSync(join(root, "memory", "notes", "ports.md"), "utf8")).toBe("Panaji");
+    expect(existsSync(join(root, "memory", "notes", "stale.md"))).toBe(false);
+    expect(existsSync(join(root, "memory", ".tidy"))).toBe(false);
+    expect(existsSync(join(root, "memory", "x.md"))).toBe(false);
+    await mirror.keep(bot);
+    expect((await rows(db, "bot_memory")).map((row) => row.file)).toEqual([
+      ".tidy",
+      "notes/../x.md",
+      "notes/ports.md",
+    ]);
+  });
+
   it("does nothing on this machine, where the folders are kept as they are", async () => {
     const { db, bot, mirror, root } = await setup(false);
     await db.run("INSERT INTO bot_memory VALUES('main',?,'FACTS.md','stored',1)", [bot.id]);

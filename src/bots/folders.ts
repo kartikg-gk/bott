@@ -2,7 +2,9 @@
  * A hosted deployment has no disk that outlives a request, so there the database is where a
  * bot's notes (`bot_memory`) and skill packages (`skill_files`) really live, and the folders are
  * copies made for the moment. `fill` lays the stored copy into the folders before anything reads
- * them; `keep` stores the folders after anything changed them. Skills every bot shares use the
+ * them; `keep` stores the folders after anything changed them. Topic notes are rows named
+ * `notes/<name>.md`; rows of other names, such as a bot's hidden settings, are left alone. Skills
+ * every bot shares use the
  * scope "". On this machine the folders are the real thing and both calls leave them alone.
  */
 
@@ -20,6 +22,7 @@ import {
 import { dirname, join } from "node:path";
 import type { Store } from "../store/store.ts";
 import { type Bot, botRoot, MEMORY_FILES } from "./bots.ts";
+import { NOTE_ROW, NoteShelf, noteFile } from "./notes.ts";
 
 interface Places {
   /** The notes folder; the shared scope has none. */
@@ -86,11 +89,22 @@ export class FolderMirror {
         "SELECT file,content FROM bot_memory WHERE instance=? AND bot=?",
         [instance, scope],
       );
+      const shelf = new NoteShelf(notes);
+      const topics = new Map<string, string>();
       for (const row of stored) {
         const file = String(row.file);
         if ((MEMORY_FILES as readonly string[]).includes(file)) {
           writeFileSync(join(notes, file), String(row.content), "utf8");
         }
+        const topic = NOTE_ROW.exec(file)?.[1];
+        if (topic) topics.set(topic, String(row.content));
+      }
+      for (const name of shelf.names()) {
+        if (!topics.has(name)) unlinkSync(join(shelf.dir, `${name}.md`));
+      }
+      if (topics.size > 0) mkdirSync(shelf.dir, { recursive: true });
+      for (const [name, content] of topics) {
+        writeFileSync(join(shelf.dir, `${name}.md`), content, "utf8");
       }
     }
     const rows = await db.query(
@@ -132,6 +146,36 @@ export class FolderMirror {
             "updated=excluded.updated",
           [instance, scope, file, readFileSync(path, "utf8"), now],
         );
+      }
+      const shelf = new NoteShelf(notes);
+      const present = new Set<string>();
+      for (const name of shelf.names()) {
+        present.add(noteFile(name));
+        await db.run(
+          "INSERT INTO bot_memory(instance,bot,file,content,updated) VALUES(?,?,?,?,?) " +
+            "ON CONFLICT(instance,bot,file) DO UPDATE SET content=excluded.content," +
+            "updated=excluded.updated",
+          [
+            instance,
+            scope,
+            noteFile(name),
+            readFileSync(join(shelf.dir, `${name}.md`), "utf8"),
+            now,
+          ],
+        );
+      }
+      const kept = await db.query(
+        "SELECT file FROM bot_memory WHERE instance=? AND bot=? AND file LIKE 'notes/%'",
+        [instance, scope],
+      );
+      for (const row of kept) {
+        const file = String(row.file);
+        if (!NOTE_ROW.test(file) || present.has(file)) continue;
+        await db.run("DELETE FROM bot_memory WHERE instance=? AND bot=? AND file=?", [
+          instance,
+          scope,
+          file,
+        ]);
       }
     }
     const present = new Set<string>();

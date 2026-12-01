@@ -21,6 +21,7 @@ import BetterSqlite3 from "better-sqlite3";
 import { associatedData, MASTER_KEY_VARIABLE, masterKey, Sealer } from "../accounts/sealing.ts";
 import { ACCOUNTS_FILE, AccountStore } from "../accounts/store.ts";
 import { MEMORY_FILES } from "../bots/bots.ts";
+import { NoteShelf, noteFile } from "../bots/notes.ts";
 import type { Database, Param, Row } from "./database.ts";
 import { ensureSchema, SCHEMA_VERSION } from "./schema.ts";
 import { databaseStatus, SCHEMA_MARK } from "./status.ts";
@@ -151,6 +152,11 @@ function folderRows(stateDir: string, instance: string, bots: string[]): [Row[],
         if (!existsSync(path)) continue;
         const content = readFileSync(path, "utf8");
         notes.push({ instance, bot: scope, file, content, updated: now });
+      }
+      const shelf = new NoteShelf(notesDir);
+      for (const name of shelf.names()) {
+        const content = readFileSync(join(shelf.dir, `${name}.md`), "utf8");
+        notes.push({ instance, bot: scope, file: noteFile(name), content, updated: now });
       }
     }
     for (const path of files(skillDir)) {

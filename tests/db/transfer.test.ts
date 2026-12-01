@@ -52,6 +52,8 @@ describe.each(backends)("into a %s target", (kind) => {
     mkdirSync(notes, { recursive: true });
     writeFileSync(join(notes, "HOW-I-WORK.md"), "Keep replies brief.", "utf8");
     writeFileSync(join(notes, "other.txt"), "not a note", "utf8");
+    mkdirSync(join(notes, "notes"), { recursive: true });
+    writeFileSync(join(notes, "notes", "ports.md"), "Panaji opens at six.", "utf8");
     const skill = join(stateDir, "skills", "sorting", "SKILL.md");
     mkdirSync(join(stateDir, "skills", "sorting"), { recursive: true });
     writeFileSync(skill, "---\nname: sorting\n---\nGroup issues by area.", "utf8");
@@ -68,8 +70,11 @@ describe.each(backends)("into a %s target", (kind) => {
     expect(jobs).toEqual([
       { id: job, instance: INSTANCE, bot: chief, task: "summarise the inbox" },
     ]);
-    const notes = await db.query("SELECT bot,file,content FROM bot_memory");
-    expect(notes).toEqual([{ bot: chief, file: "HOW-I-WORK.md", content: "Keep replies brief." }]);
+    const notes = await db.query("SELECT bot,file,content FROM bot_memory ORDER BY file");
+    expect(notes).toEqual([
+      { bot: chief, file: "HOW-I-WORK.md", content: "Keep replies brief." },
+      { bot: chief, file: "notes/ports.md", content: "Panaji opens at six." },
+    ]);
     const skills = await db.query("SELECT scope,skill,path,content FROM skill_files");
     expect(skills).toEqual([
       {

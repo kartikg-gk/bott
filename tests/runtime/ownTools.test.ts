@@ -70,6 +70,10 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       read_memory: [true, undefined],
       write_memory: [false, true],
       write_skill: [false, true],
+      list_notes: [true, undefined],
+      read_note: [true, undefined],
+      write_note: [false, undefined],
+      delete_note: [false, undefined],
     });
     expect([...OWN_TOOL_NAMES].sort()).toEqual(Object.keys(flags).sort());
   });
@@ -116,6 +120,48 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     const big = await call("write_memory", { file: "HOW-I-WORK.md", text: "é".repeat(32_001) });
     expect(big.isError).toBe(true);
     expect(existsSync(join(botRoot(stateDir, bot), "memory", "HOW-I-WORK.md"))).toBe(false);
+  });
+
+  it("write_note saves a topic note and its line, list_notes and read_note find it", async () => {
+    const { stateDir, bot, mirrored, call } = await setup();
+    expect(JSON.parse((await call("list_notes", {})).text)).toEqual({ notes: [] });
+    const saved = await call("write_note", {
+      name: "ports",
+      text: "Panaji opens at six.",
+      summary: "Harbour hours",
+    });
+    expect(saved.isError).toBe(false);
+    const memory = join(botRoot(stateDir, bot), "memory");
+    expect(readFileSync(join(memory, "notes", "ports.md"), "utf8")).toBe("Panaji opens at six.");
+    const knowledge = readFileSync(join(memory, "FACTS.md"), "utf8");
+    expect(knowledge).toContain("- notes/ports.md: Harbour hours");
+    expect(mirrored).toEqual([
+      { file: "notes/ports.md", text: "Panaji opens at six." },
+      { file: "FACTS.md", text: knowledge },
+    ]);
+    expect(JSON.parse((await call("list_notes", {})).text)).toEqual({
+      notes: [{ name: "ports", summary: "Harbour hours", bytes: 20 }],
+    });
+    expect(JSON.parse((await call("read_note", { name: "ports" })).text)).toEqual({
+      name: "ports",
+      text: "Panaji opens at six.",
+    });
+    expect((await call("read_note", { name: "absent" })).text).toContain("No note named absent");
+    expect((await call("write_note", { name: "x/y", text: "t", summary: "s" })).isError).toBe(true);
+    const removed = await call("delete_note", { name: "ports" });
+    expect(removed.isError).toBe(false);
+    expect(existsSync(join(memory, "notes", "ports.md"))).toBe(false);
+    expect((await call("delete_note", { name: "ports" })).isError).toBe(true);
+  });
+
+  it("a hosted server keeps topic notes in the database", async () => {
+    const { db, call } = await setup({ hosted: true });
+    await call("write_note", { name: "ports", text: "Panaji", summary: "Harbour hours" });
+    const files = await db.query("SELECT file FROM bot_memory WHERE instance='main' ORDER BY file");
+    expect(files.map((row) => row.file)).toEqual(["FACTS.md", "notes/ports.md"]);
+    await call("delete_note", { name: "ports" });
+    const left = await db.query("SELECT file FROM bot_memory WHERE instance='main' ORDER BY file");
+    expect(left.map((row) => row.file)).toEqual(["FACTS.md"]);
   });
 
   it("a hosted server keeps the notes and skills a bot writes in the database", async () => {

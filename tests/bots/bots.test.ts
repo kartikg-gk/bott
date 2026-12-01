@@ -243,6 +243,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(prompt).toContain("Ask the person about these.");
     expect(prompt).toContain("HOW-I-WORK.md:\n# Preferences\nTea");
     expect(prompt).toContain("[Cut short; read the file for the remainder.]");
+    expect(prompt).toContain("read_note");
     const plain = systemAddition({ ...other, instructions: "Be brief" });
     expect(plain).not.toContain("Running the team");
     expect(plain).toContain("Working instructions: Be brief");
