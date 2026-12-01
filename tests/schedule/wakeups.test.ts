@@ -82,6 +82,30 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect((await wakeupHistory(db, "main", id)).map((r) => r.delivery)).toEqual(["c", "b", "a"]);
   });
 
+  it("a wake-up meant for one bot leaves the other bots' jobs alone", async () => {
+    const { db, store } = await fresh();
+    const mine = await store.addJob(eventJob("event:mail"));
+    const theirs = await store.addJob({ ...eventJob("event:mail"), bot: "other" });
+    expect(await receiveWakeup(db, "main", 3, "mail", "m-1", now, { bot: "b" })).toBe("queued");
+    expect(await wakeupHistory(db, "main", mine)).toHaveLength(1);
+    expect(await wakeupHistory(db, "main", theirs)).toEqual([]);
+    expect(await receiveWakeup(db, "main", 3, "mail", "m-2", now, { bot: "gone" })).toBe("unknown");
+  });
+
+  it("a claimed event job carries the wake-up it was claimed for", async () => {
+    const { db, store } = await fresh();
+    const id = await store.addJob(eventJob("event:deploy"));
+    await receiveWakeup(db, "main", 3, "deploy", "first", now);
+    await receiveWakeup(db, "main", 3, "deploy", "second", now);
+    const [claimed] = await store.claimDue(now, { owner: OWNER, next: nothing });
+    expect(claimed?.wakeup).toEqual({ event: "deploy", delivery: "first" });
+    const rows = await wakeupHistory(db, "main", id);
+    expect(rows.map((r) => [r.delivery, r.status])).toEqual([
+      ["second", "queued"],
+      ["first", "running"],
+    ]);
+  });
+
   it("bad names and delivery ids are rejected", async () => {
     const { db } = await fresh();
     await expect(receiveWakeup(db, "main", 3, "Bad Name", "d", now)).rejects.toThrow(/event name/);
