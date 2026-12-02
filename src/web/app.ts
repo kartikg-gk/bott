@@ -19,6 +19,7 @@
  * - PUT  /api/account/model       { provider, model, key? } -> same shape as GET
  * - DELETE /api/account/keys/:provider -> same shape as GET
  * - /api/account/browser and /api/runs/:run/browser, see api/browser.ts
+ * - /api/bots/:bot/secrets, see api/secrets.ts
  *
  * Either mode, with no sign-in:
  * - GET  /health                  -> { status: "ok", database: "answers", schema: string | null }
@@ -42,6 +43,7 @@ import { memoryRoutes } from "./api/memory.ts";
 import { noteRoutes } from "./api/notes.ts";
 import { resourceRoutes } from "./api/resources.ts";
 import { runRoutes } from "./api/runs.ts";
+import { secretRoutes } from "./api/secrets.ts";
 import { uploadRoutes } from "./api/uploads.ts";
 import { watcherRoutes } from "./api/watchers.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
@@ -117,6 +119,7 @@ export function apiRouter(): ApiRouter {
   noteRoutes(router);
   browserViewRoutes(router);
   uploadRoutes(router);
+  secretRoutes(router);
   return router;
 }
 

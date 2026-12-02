@@ -211,6 +211,7 @@ async function remove(ctx: Ctx, _request: Request, params: Record<string, string
     [chief.id, instance, bot.id],
   );
   await ctx.gateway.sessions.uploads?.forget(bot.id);
+  await ctx.gateway.sessions.secrets?.clear(bot.id);
   await db.run("DELETE FROM bots WHERE instance=? AND id=?", [instance, bot.id]);
   return fresh({ deleted: bot.id });
 }

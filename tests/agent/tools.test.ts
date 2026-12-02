@@ -147,6 +147,25 @@ describe("shell tool", () => {
     expect(seen.opts?.timeoutMs).toBe(120_000);
   });
 
+  it("gives commands the bot's secrets and hides their values in what comes back", async () => {
+    const secrets = async () => ({ SERVICE_TOKEN: "tok-value-for-tests" });
+    const r = await shellTool(localWorkspace(root), secrets).run(
+      {
+        command:
+          'test "$SERVICE_TOKEN" = tok-value-for-tests && echo same; echo "got $SERVICE_TOKEN"',
+      },
+      ctx(),
+    );
+    const out = textOf(r.content);
+    expect(out).toContain("same");
+    expect(out).toContain("got [SERVICE_TOKEN hidden]");
+    expect(out).not.toContain("tok-value-for-tests");
+
+    const seen: { opts?: { secrets?: unknown } } = {};
+    await shellTool(fakeWorkspace({}, seen), secrets).run({ command: "x" }, ctx());
+    expect(seen.opts?.secrets).toEqual({ SERVICE_TOKEN: "tok-value-for-tests" });
+  });
+
   it("really stops a command at its timeout", async () => {
     const r = await shellTool(localWorkspace(root)).run(
       { command: "sleep 30", timeout: 0.5 },

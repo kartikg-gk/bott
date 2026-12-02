@@ -1,6 +1,7 @@
 import { AccountRuntimes } from "../accounts/runtimes.ts";
 import type { Account, AccountStore } from "../accounts/store.ts";
 import type { Policy } from "../agent/policy.ts";
+import { BotSecrets } from "../bots/secrets.ts";
 import type { BrowserKeys } from "../browser/keys.ts";
 import type { BrowserRegistry } from "../browser/registry.ts";
 import { BotBrowser } from "../browser/tools.ts";
@@ -95,6 +96,7 @@ export class AccountGateways {
           ...(opts.uploads ? { uploads: opts.uploads } : {}),
         });
         await (opts.apps ?? NO_APPS).attach(gateway, runtime.account);
+        gateway.sessions.secrets = new BotSecrets(opts.store, runtime.account.id);
         if (opts.browsers) {
           const { registry, keys } = opts.browsers;
           const id = runtime.account.id;

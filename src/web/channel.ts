@@ -158,6 +158,10 @@ export class WebChannel implements Sink {
       this.publish({ type: "notice", bot: context?.bot ?? null, text: e.text });
       return;
     }
+    if (e.type === "secret_requested" || e.type === "secret_resolved") {
+      this.publish({ ...e, bot: context?.bot ?? null });
+      return;
+    }
     if (e.type !== "tool_execution_start" && e.type !== "tool_execution_end") return;
     const input = e.type === "tool_execution_start" ? e.input : undefined;
     const path =
@@ -196,6 +200,10 @@ export class WebChannel implements Sink {
       });
     } else if (e.type === "notice") {
       this.record(run, "notice", { bot, text: e.text });
+    } else if (e.type === "secret_requested") {
+      this.record(run, e.type, { id: e.id, bot, name: e.name, reason: e.reason });
+    } else if (e.type === "secret_resolved") {
+      this.record(run, e.type, { id: e.id, bot, name: e.name, given: e.given });
     } else if (e.type === "message_end" && e.message.role === "assistant") {
       const { usage } = e.message;
       state.usage.model_messages += 1;

@@ -49,3 +49,24 @@ export class NoticeLimit {
     this.runs.delete(run);
   }
 }
+
+/** The tool a bot asks the person for a named secret with, such as a service token. */
+export const REQUEST_SECRET = "request_secret";
+
+export const secretRequestInput = z
+  .object({ name: z.string().min(1).max(64), reason: z.string().trim().min(1).max(300) })
+  .strict();
+
+export function requestSecretTool(): HostTool {
+  return {
+    name: REQUEST_SECRET,
+    description:
+      "Asks the person for a secret your commands need, such as an API token, and waits for " +
+      "them to add it. Name it as an environment variable (upper case, digits, underscores) " +
+      "and say in a sentence why it is needed. Once given, every command you run has it in " +
+      "that variable. You never see the value, so never ask for it in chat instead.",
+    input: secretRequestInput,
+    // The person decides by giving the value or not; nothing changes before that.
+    readOnly: true,
+  };
+}
