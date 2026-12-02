@@ -1,7 +1,7 @@
-import type { SessionEvent } from "../agent/session.ts";
+import type { AgentSession, SessionEvent } from "../agent/session.ts";
 import type { InboxItem, InboxStatus } from "../store/inbox.ts";
 import type { Route } from "../store/routes.ts";
-import { type Store, WEB_CHAT } from "../store/store.ts";
+import { REPORT_IDS, type Store, WEB_CHAT } from "../store/store.ts";
 import { traced } from "../tracing.ts";
 import { SetupError } from "./errors.ts";
 import { BotBusy, type EventSource, type Origin, type SessionManager } from "./sessions.ts";
@@ -62,6 +62,19 @@ const WATCH_MS = 1000;
 /** Statuses another process gives a run it stopped. */
 const STOPPED_ELSEWHERE = new Set(["cancelling", "cancelled"]);
 
+/** Statuses of messages waiting for a run. */
+const WAITING = new Set<InboxStatus>(["pending", "prompt"]);
+/** How the texts of messages that run together are joined into one prompt. */
+const JOINER = "\n\n";
+
+/**
+ * Whether the message was sent by a person. Reports of background work take the IDs above
+ * `REPORT_IDS`; they wait their turn and never join a run already going.
+ */
+function fromPerson(item: InboxItem): boolean {
+  return item.id <= REPORT_IDS;
+}
+
 /** Whether a waiting message names a control rather than asking something. */
 function isControl(item: InboxItem): boolean {
   if (item.status !== "pending") return false;
@@ -69,14 +82,38 @@ function isControl(item: InboxItem): boolean {
   return CONTROLS.has(verb.split("@")[0] ?? "");
 }
 
+/** A message that runs as part of another's run, started with it or added while it went. */
+interface Member {
+  item: InboxItem;
+  /** The status it waited in, given back when the run cannot take it after all. */
+  waiting: InboxStatus;
+  /** Added while the run was going; known by this key to the session. */
+  steered: boolean;
+}
+
 /** One prompt being run on a route. */
 interface Active {
   route: Route;
+  /** The message that started the run; its run name is the one the run's events go to. */
   item: InboxItem;
+  /** Other messages run with it, oldest first. */
+  members: Member[];
   /** The bot the route is on; one run per bot at a time. */
   bot: string;
   /** The status the item waited in, restored when the bot turns out to be busy elsewhere. */
   waiting: InboxStatus;
+  /** The route's session, once it has sent an event; messages are added to it. */
+  session: AgentSession | undefined;
+  /** Set once the run's answer is in; no message joins after that. */
+  closing: boolean;
+  /** Messages being handed to the session; the run settles them all before closing. */
+  joining: Set<Promise<void>>;
+  /** Keys of added messages the session gave back unread when the run ended. */
+  unread: Set<string>;
+  /** The route's queue was cleared by `stop`; messages given back are cancelled with it. */
+  cleared: boolean;
+  /** A message went back to waiting, so the dispatcher looks again once the run is over. */
+  requeued: boolean;
   /** Set by `stop`; a run that has not reached the session yet is aborted when it does. */
   stopped: boolean;
   /** Whether the session has sent any event, meaning the prompt reached it. */
@@ -115,6 +152,12 @@ export interface RunObserver {
   answered(item: InboxItem, text: string): Promise<void>;
   /** The run's work is over, however it ended. */
   closed(item: InboxItem): Promise<void>;
+  /**
+   * A message became part of the run `into` started: either it waited with it and both
+   * started together, or it was sent while the run went and was handed to its session, which
+   * takes it before its next model request.
+   */
+  joined?(item: InboxItem, into: InboxItem, bot: string): Promise<void>;
 }
 
 /** Turns waiting inbox messages into runs, one at a time per route, and delivers each answer. */
@@ -177,9 +220,11 @@ export class Dispatcher {
     return this.active.size;
   }
 
-  /** Resolves once no run is in progress. */
+  /** Resolves once no run is in progress, counting those a finished run's look started. */
   async idle(): Promise<void> {
-    while (this.active.size > 0 || this.loose.size > 0) {
+    for (;;) {
+      await this.ticking;
+      if (this.active.size === 0 && this.loose.size === 0) return;
       await Promise.all([...this.active.values()].map((a) => a.done));
       await Promise.allSettled([...this.loose]);
     }
@@ -230,13 +275,19 @@ export class Dispatcher {
   async stop(route: Route): Promise<{ stopped: boolean; cleared: number }> {
     const cleared = await this.store.clearRouteQueue(route);
     const active = this.active.get(route.id);
+    if (active) active.cleared = true;
     await this.halt(route, active);
     return { stopped: active !== undefined, cleared };
   }
 
-  /** Stops the run the page named, leaving the rest of its route's queue. False when not running here. */
+  /**
+   * Stops the run the page named, leaving the rest of its route's queue. A message that joined
+   * another's run stops that run. False when not running here.
+   */
   async stopRun(run: string): Promise<boolean> {
-    const active = [...this.active.values()].find((a) => a.item.run === run);
+    const active = [...this.active.values()].find((a) =>
+      everyItem(a).some((item) => item.run === run),
+    );
     if (!active) return false;
     await this.halt(active.route, active);
     return true;
@@ -285,29 +336,99 @@ export class Dispatcher {
     return notices.length;
   }
 
-  private async dispatch(): Promise<number> {
-    if (this.closed) return 0;
+  /**
+   * Goes through the waiting messages. A person's message for a conversation whose run is going
+   * here joins that run; on an idle conversation, the oldest message starts a run that takes
+   * every person's message waiting behind it. With `joinOnly`, nothing else is done.
+   */
+  private async dispatch(joinOnly = false): Promise<number> {
+    if (this.closed || (joinOnly && this.active.size === 0)) return 0;
     let started = 0;
     const chief = (await this.store.chief()).id;
+    const waiting: { item: InboxItem; route: Route }[] = [];
     for (const item of await this.store.pending()) {
       const route = await this.store.conversation(item.chat, item.user, item.thread);
+      waiting.push({ item, route });
+    }
+    for (const [index, { item, route }] of waiting.entries()) {
       const bot = route.bot ?? chief;
+      const active = this.active.get(route.id);
       if (item.status === "rejected") {
-        await this.answerOnly(item, route, QUEUE_FULL);
+        if (!joinOnly) await this.answerOnly(item, route, QUEUE_FULL);
       } else if (isControl(item)) {
-        await this.answerOnly(item, route, CONTROL_NOTICE);
-      } else if (
-        !this.active.has(route.id) &&
-        this.active.size < this.workers &&
-        !this.botBusy(bot)
-      ) {
-        const waiting = item.status;
+        if (!joinOnly) await this.answerOnly(item, route, CONTROL_NOTICE);
+      } else if (!WAITING.has(item.status)) {
+        // Taken into a run started earlier in this pass.
+      } else if (active) {
+        if (fromPerson(item)) await this.join(active, item);
+      } else if (!joinOnly && this.active.size < this.workers && !this.botBusy(bot)) {
+        const first = item.status;
         if (!(await this.store.mark(item, "dispatching"))) continue;
-        this.launch(item, route, bot, waiting);
+        const members: Member[] = [];
+        if (fromPerson(item)) {
+          for (const later of waiting.slice(index + 1)) {
+            const next = later.item;
+            if (later.route.id !== route.id || !fromPerson(next) || isControl(next)) continue;
+            if (!WAITING.has(next.status)) continue;
+            const status = next.status;
+            if (await this.store.mark(next, "dispatching")) {
+              members.push({ item: next, waiting: status, steered: false });
+            }
+          }
+        }
+        this.launch(item, route, bot, first, members);
         started++;
       }
     }
     return started;
+  }
+
+  /** Looks for messages to add to the runs going here; another process may have taken them in. */
+  private joinWaiting(): Promise<unknown> {
+    const next = this.ticking.then(() => this.dispatch(true));
+    this.ticking = next.catch(() => {});
+    return next;
+  }
+
+  /**
+   * Hands a person's message to the run going on its conversation. The session takes it once
+   * the tool calls under way have finished, before the next model request. A message the run
+   * cannot take stays waiting.
+   */
+  private join(active: Active, item: InboxItem): Promise<void> {
+    const session = active.session;
+    if (!session || active.closing || active.stopped) return Promise.resolve();
+    const work = this.handOver(active, session, item).catch(() => {});
+    active.joining.add(work);
+    void work.finally(() => active.joining.delete(work));
+    return work;
+  }
+
+  private async handOver(active: Active, session: AgentSession, item: InboxItem): Promise<void> {
+    const waiting = item.status;
+    if (!(await this.store.mark(item, "running"))) return;
+    const member: Member = { item, waiting, steered: true };
+    active.members.push(member);
+    let taken = false;
+    if (!active.stopped) {
+      try {
+        const reply = await session.request("steer", {
+          message: item.text,
+          key: keyOf(item),
+          requireActive: true,
+        });
+        taken = reply.success;
+      } catch {
+        taken = false;
+      }
+    }
+    if (taken) {
+      await this.observer?.joined?.(item, active.item, active.bot).catch(() => {});
+      return;
+    }
+    active.members.splice(active.members.indexOf(member), 1);
+    await this.store.mark(item, waiting);
+    active.requeued = true;
   }
 
   /** Whether the bot is running something here; other processes are found when the run starts. */
@@ -328,12 +449,25 @@ export class Dispatcher {
     }
   }
 
-  private launch(item: InboxItem, route: Route, bot: string, waiting: InboxStatus): void {
+  private launch(
+    item: InboxItem,
+    route: Route,
+    bot: string,
+    waiting: InboxStatus,
+    members: Member[],
+  ): void {
     const active: Active = {
       route,
       item,
+      members,
       bot,
       waiting,
+      session: undefined,
+      closing: false,
+      joining: new Set(),
+      unread: new Set(),
+      cleared: false,
+      requeued: false,
       stopped: false,
       started: false,
       chores: new Set(),
@@ -344,60 +478,140 @@ export class Dispatcher {
     const work = () => traced("prompt", () => this.run(active));
     active.done = (this.wrap ? this.wrap(work) : work()).finally(() => {
       this.active.delete(route.id);
+      // Messages given back by the run wait on an idle conversation now.
+      if (active.requeued && !this.closed) void this.tick().catch(() => {});
     });
+  }
+
+  /** Lets no more messages join, and waits for those being handed over. */
+  private async closeJoining(active: Active): Promise<void> {
+    active.closing = true;
+    while (active.joining.size > 0) await Promise.allSettled([...active.joining]);
+  }
+
+  /**
+   * Gives back the added messages the session never took: they wait for the next run, unless
+   * the route's queue was cleared, which cancels them.
+   */
+  private async giveBack(active: Active): Promise<void> {
+    const kept: Member[] = [];
+    for (const member of active.members) {
+      if (!member.steered || !active.unread.has(keyOf(member.item))) {
+        kept.push(member);
+        continue;
+      }
+      const back = active.cleared ? "cancelled" : member.waiting;
+      if ((await this.store.mark(member.item, back)) && back !== "cancelled") {
+        active.requeued = true;
+      }
+    }
+    active.members = kept;
+  }
+
+  /** Moves every member still in `from` to `to`. */
+  private async markMembers(active: Active, from: InboxStatus, to: InboxStatus): Promise<void> {
+    for (const { item } of active.members) {
+      if (item.status === from) await this.store.mark(item, to);
+    }
   }
 
   private async run(active: Active): Promise<void> {
     const { item, route } = active;
     try {
-      if (!(await this.store.mark(item, "running"))) return;
+      if (!(await this.store.mark(item, "running"))) {
+        await this.markMembers(active, "dispatching", active.waiting);
+        active.members = [];
+        return;
+      }
       if (item.run) await this.observer?.started(item, active.bot).catch(() => {});
+      const batch: Member[] = [];
+      for (const member of active.members) {
+        if (await this.store.mark(member.item, "running")) batch.push(member);
+      }
+      active.members = batch;
       if (active.stopped) {
         await this.store.mark(item, "cancelled");
+        await this.markMembers(active, "running", "cancelled");
         return;
       }
-      const above = (await this.exchange?.before(route, item).catch(() => "")) ?? "";
+      // Hooks see the whole prompt as if one message had carried it.
+      const asked = {
+        ...item,
+        text: everyItem(active)
+          .map((m) => m.text)
+          .join(JOINER),
+      };
+      const above = (await this.exchange?.before(route, asked).catch(() => "")) ?? "";
       if (active.stopped) {
         await this.store.mark(item, "cancelled");
+        await this.markMembers(active, "running", "cancelled");
         return;
       }
-      const answer = await this.sessions.prompt(route, above + item.text, {
+      const answer = await this.sessions.prompt(route, above + asked.text, {
         onEvent: (e, source) => this.observe(active, e, source),
         run: item.run,
       });
+      await this.closeJoining(active);
       await this.settleChores(active);
-      // A run stopped from the page has moved on; its answer is not delivered.
-      if (!(await this.store.mark(item, "delivering"))) return;
+      await this.giveBack(active);
+      // A run stopped from the page has moved on; its answer is not delivered. Stopping any of
+      // the run's messages stops all of them.
+      const ending: InboxItem[] = [];
+      let stopped = false;
+      for (const each of everyItem(active)) {
+        if (await this.store.mark(each, "delivering")) ending.push(each);
+        else stopped = true;
+      }
+      if (stopped) {
+        for (const each of ending) await this.store.mark(each, "cancelled");
+        return;
+      }
       let text = answer.text || `Run ${answer.outcome}; no assistant text returned.`;
       if (answer.outcome !== "completed") text += `\n[Run ${answer.outcome}]`;
-      if (item.run) await this.observer?.answered(item, text).catch(() => {});
+      for (const each of ending) {
+        if (each.run) await this.observer?.answered(each, text).catch(() => {});
+      }
       try {
         await this.deliver(route, text);
-        await this.store.mark(item, answer.outcome satisfies InboxStatus);
+        for (const each of ending)
+          await this.store.mark(each, answer.outcome satisfies InboxStatus);
       } catch {
-        await this.store.mark(item, "delivery_failed");
+        for (const each of ending) await this.store.mark(each, "delivery_failed");
       }
       if (answer.outcome === "completed") {
+        const all = {
+          ...item,
+          text: everyItem(active)
+            .map((m) => m.text)
+            .join(JOINER),
+        };
         try {
-          this.exchange?.after(route, item, text);
+          this.exchange?.after(route, all, text);
         } catch {
           // Whatever listens must not change how the run ends.
         }
       }
     } catch (err) {
+      await this.closeJoining(active);
       if (err instanceof BotBusy) {
-        // Another process is running the bot: the item waits for a later tick.
+        // Another process is running the bot: the messages wait for a later tick.
         await this.store.mark(item, active.waiting).catch(() => {});
+        for (const member of active.members) {
+          await this.store.mark(member.item, member.waiting).catch(() => {});
+        }
+        active.members = [];
         return;
       }
       // Once the session has the prompt, what it did is unknown; before that, nothing ran.
-      await this.store.mark(item, active.started ? "uncertain" : "failed").catch(() => {});
+      const ended = active.started ? "uncertain" : "failed";
+      for (const each of everyItem(active)) await this.store.mark(each, ended).catch(() => {});
       await this.sessions.abort(route).catch(() => {});
       let reason = COULD_NOT_START;
       if (err instanceof SetupError) reason = err.message;
       else if (!active.started) console.warn("A task could not start:", err);
       await this.deliver(route, active.started ? INTERRUPTED : reason).catch(() => {});
     } finally {
+      await this.closeJoining(active);
       await this.settleChores(active);
       for (const [id, open] of this.cards) {
         if (open.active !== active) continue;
@@ -405,7 +619,9 @@ export class Dispatcher {
         await this.respond(open, false);
         await this.resolve(id, false, "run_closed");
       }
-      if (item.run) await this.observer?.closed(item).catch(() => {});
+      for (const each of everyItem(active)) {
+        if (each.run) await this.observer?.closed(each).catch(() => {});
+      }
     }
   }
 
@@ -417,8 +633,17 @@ export class Dispatcher {
   private observe(active: Active, e: SessionEvent, source: EventSource): void {
     if (!active.started) {
       active.started = true;
+      active.session = source.session;
+      // The messages that started with the run are in it now.
+      for (const member of active.members) {
+        const told = this.observer?.joined?.(member.item, active.item, active.bot);
+        if (told) this.chore(active, told);
+      }
       // A stop that came before the prompt reached the session could not abort it then.
       if (active.stopped) this.chore(active, this.sessions.abort(active.route));
+    }
+    if (e.type === "agent_settled") {
+      for (const key of e.unread ?? []) active.unread.add(key);
     }
     const origin = { route: active.route, actor: active.item.actor };
     this.approvalEvent(origin, active, e, source);
@@ -537,6 +762,7 @@ export class Dispatcher {
     try {
       await this.answeredElsewhere();
       await this.stoppedElsewhere();
+      await this.joinWaiting();
     } catch {
       // The database may be briefly out of reach; the next look tries again.
     } finally {
@@ -563,10 +789,15 @@ export class Dispatcher {
   /** Stops runs here that a request in another process stopped. */
   private async stoppedElsewhere(): Promise<void> {
     const going = [...this.active.values()].filter((active) => !active.stopped);
-    const found = await this.store.inboxStatuses(going.map((active) => active.item.id));
+    const found = await this.store.inboxStatuses(
+      going.flatMap((active) => everyItem(active).map((item) => item.id)),
+    );
     for (const active of going) {
-      const status = found.get(active.item.id);
-      if (status !== undefined && STOPPED_ELSEWHERE.has(status) && !active.stopped) {
+      const stopped = everyItem(active).some((item) => {
+        const status = found.get(item.id);
+        return status !== undefined && STOPPED_ELSEWHERE.has(status);
+      });
+      if (stopped && !active.stopped) {
         void this.halt(active.route, active).catch(() => {});
       }
     }
@@ -636,4 +867,14 @@ export class Dispatcher {
     await this.store.logMessage(route, text, "out");
     await this.sink.send(route, text);
   }
+}
+
+/** The message that started the run, then the others run with it. */
+function everyItem(active: Active): InboxItem[] {
+  return [active.item, ...active.members.map((member) => member.item)];
+}
+
+/** The name a message added to a running session goes by there. */
+function keyOf(item: InboxItem): string {
+  return item.id.toString();
 }

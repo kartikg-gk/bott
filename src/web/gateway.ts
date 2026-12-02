@@ -135,6 +135,17 @@ export class Gateway {
       wrap: limits ? (work) => limits.operation(() => work()) : undefined,
       observer: {
         started: (item, bot) => journal.emit(item.run as string, "run_started", { bot }),
+        // The message shows on the run it joined, and its own run says where it went.
+        joined: async (item, into, bot) => {
+          if (into.run) {
+            await journal.emit(into.run, "message_added", {
+              inbox: item.id.toString(),
+              run: item.run,
+              text: item.text,
+            });
+          }
+          if (item.run) await journal.emit(item.run, "run_joined", { bot, run: into.run });
+        },
         answered: (item, text) => journal.answer(item.run as string, text),
         closed: async (item) => {
           const run = item.run as string;

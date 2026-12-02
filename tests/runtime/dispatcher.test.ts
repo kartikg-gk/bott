@@ -163,26 +163,174 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(await dispatcher.tick()).toBe(0);
   });
 
-  it("messages on one route run one at a time", async () => {
+  /** Waits, a few milliseconds at a time, until the check passes. */
+  async function until(check: () => Promise<boolean>): Promise<void> {
+    for (let i = 0; i < 400 && !(await check()); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(await check()).toBe(true);
+  }
+
+  /** Queues a background task's report on the person's main conversation. */
+  async function report(store: Store, user: number, text: string): Promise<bigint> {
+    const chief = await store.chief();
+    const task = await store.addTask({
+      chat: WEB_CHAT,
+      user,
+      actor: user,
+      thread: 0,
+      bot: chief.id,
+      goal: "look into it",
+      policy: "auto",
+      followUp: false,
+    });
+    return store.addReport(task, text);
+  }
+
+  it("a message sent during its conversation's run joins that run between turns", async () => {
     const gate = new Gate();
     const provider = gated([reply("one"), reply("two")], { 0: gate });
     const { store, sink, dispatcher, status } = await setup(provider);
     const first = await store.admitWeb(WEB_CHAT, 7, "first");
-    const second = await store.admitWeb(WEB_CHAT, 7, "second");
 
     expect(await dispatcher.tick()).toBe(1);
     await gate.reached;
+    const second = await store.admitWeb(WEB_CHAT, 7, "second");
+    // No second run starts; the message is handed to the one going.
+    await until(
+      async () => (await dispatcher.tick()) === 0 && (await status(second.id)) === "running",
+    );
     expect(await status(first.id)).toBe("running");
-    expect(await dispatcher.tick()).toBe(0);
-    expect(await status(second.id)).toBe("pending");
 
     gate.release();
     await dispatcher.idle();
+
+    expect(provider.requests).toHaveLength(2);
+    expect(said(provider.requests[1])).toEqual(["first", "one", "second"]);
+    expect(sink.texts()).toEqual(["two"]);
+    expect(sink.events.map((s) => s.e.type)).toContain("steered");
+    expect(await status(first.id)).toBe("completed");
+    expect(await status(second.id)).toBe("completed");
+    expect(await dispatcher.tick()).toBe(0);
+  });
+
+  it("a report waits for the run going instead of joining it", async () => {
+    const gate = new Gate();
+    const provider = gated([reply("one"), reply("two")], { 0: gate });
+    const { store, sink, dispatcher, status } = await setup(provider);
+    await store.admitWeb(WEB_CHAT, 7, "first");
+
+    expect(await dispatcher.tick()).toBe(1);
+    await gate.reached;
+    const done = await report(store, 7, "the task is done");
+    expect(await dispatcher.tick()).toBe(0);
+    expect(await status(done)).toBe("prompt");
+
+    gate.release();
+    await dispatcher.idle();
+    expect(sink.texts()).toEqual(["one"]);
     expect(await dispatcher.tick()).toBe(1);
     await dispatcher.idle();
 
     expect(sink.texts()).toEqual(["one", "two"]);
+    expect(said(provider.requests[1])).toEqual(["first", "one", "the task is done"]);
+    expect(await status(done)).toBe("completed");
+  });
+
+  it("messages waiting on an idle conversation start one run together, in order", async () => {
+    const provider = gated([reply("all three"), reply("the report")]);
+    const { store, sink, dispatcher, status } = await setup(provider);
+    const a = await store.admitWeb(WEB_CHAT, 7, "a");
+    const done = await report(store, 7, "the task is done");
+    const b = await store.admitWeb(WEB_CHAT, 7, "b");
+    const c = await store.admitWeb(WEB_CHAT, 7, "c");
+
+    expect(await dispatcher.tick()).toBe(1);
+    await dispatcher.idle();
+
+    expect(said(provider.requests[0])).toEqual(["a\n\nb\n\nc"]);
+    expect(sink.texts()).toEqual(["all three"]);
+    for (const item of [a, b, c]) expect(await status(item.id)).toBe("completed");
+    // A report is not a person's message; it runs on its own afterwards.
+    expect(await status(done)).toBe("prompt");
+    expect(await dispatcher.tick()).toBe(1);
+    await dispatcher.idle();
+    expect(await status(done)).toBe("completed");
+    expect(await store.history(WEB_CHAT, 7)).toMatchObject([
+      { direction: "in", text: "a" },
+      { direction: "in", text: "b" },
+      { direction: "in", text: "c" },
+      { direction: "out", text: "all three" },
+      { direction: "out", text: "the report" },
+    ]);
+  });
+
+  it("a message the run could not take any more runs next by itself", async () => {
+    const gate = new Gate();
+    const failing: StreamEvent[] = [
+      { type: "start", model: "m" },
+      { type: "error", message: "model down" },
+    ];
+    const provider = gated([failing, reply("two")], { 0: gate });
+    const { store, sink, dispatcher, status } = await setup(provider);
+    const first = await store.admitWeb(WEB_CHAT, 7, "first");
+
+    expect(await dispatcher.tick()).toBe(1);
+    await gate.reached;
+    const second = await store.admitWeb(WEB_CHAT, 7, "second");
+    await until(
+      async () => (await dispatcher.tick()) === 0 && (await status(second.id)) === "running",
+    );
+    gate.release();
+    await dispatcher.idle();
+
+    expect(await status(first.id)).toBe("failed");
+    expect(await status(second.id)).toBe("completed");
+    // The failed reply stays in the conversation, empty.
+    expect(said(provider.requests[1])).toEqual(["first", "", "second"]);
+    expect(sink.texts().at(-1)).toBe("two");
+  });
+
+  it("stopping the conversation cancels a message handed to its run but not yet taken", async () => {
+    const gate = new Gate();
+    const provider = gated([reply("never")], { 0: gate });
+    const { store, sink, dispatcher, status } = await setup(provider);
+    const first = await store.admitWeb(WEB_CHAT, 7, "first");
+    const route = await store.conversation(WEB_CHAT, 7);
+
+    expect(await dispatcher.tick()).toBe(1);
+    await gate.reached;
+    const second = await store.admitWeb(WEB_CHAT, 7, "second");
+    await until(
+      async () => (await dispatcher.tick()) === 0 && (await status(second.id)) === "running",
+    );
+    expect(await dispatcher.stop(route)).toEqual({ stopped: true, cleared: 0 });
+    await dispatcher.idle();
+
+    expect(await status(first.id)).toBe("cancelled");
+    expect(await status(second.id)).toBe("cancelled");
+    expect(sink.texts()).toEqual(["Run cancelled; no assistant text returned.\n[Run cancelled]"]);
+  });
+
+  it("a message another process takes in joins the run going here", async () => {
+    const gate = new Gate();
+    const provider = gated([reply("one"), reply("two")], { 0: gate });
+    const { db, store, sink, dispatcher, status, config } = await setup(provider);
+    await store.admitWeb(WEB_CHAT, 7, "first");
+    expect(await dispatcher.tick()).toBe(1);
+    await gate.reached;
+
+    const other = await elsewhere(db, config);
+    const second = await other.store.admitWeb(WEB_CHAT, 7, "second");
+    await other.dispatcher.tick();
+    await other.dispatcher.idle();
+    // The run here looks for it without being told.
+    await until(async () => (await status(second.id)) === "running");
+
+    gate.release();
+    await dispatcher.idle();
     expect(said(provider.requests[1])).toEqual(["first", "one", "second"]);
+    expect(sink.texts()).toEqual(["two"]);
     expect(await status(second.id)).toBe("completed");
   });
 
@@ -298,12 +446,12 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     const provider = gated([[{ type: "error", message: "model is down" }], reply("back")]);
     const { store, sink, dispatcher, status } = await setup(provider);
     const first = await store.admitWeb(WEB_CHAT, 7, "first");
-    const second = await store.admitWeb(WEB_CHAT, 7, "second");
 
     expect(await dispatcher.tick()).toBe(1);
     await dispatcher.idle();
     expect(sink.texts()).toEqual(["model is down\n[Run failed]"]);
     expect(await status(first.id)).toBe("failed");
+    const second = await store.admitWeb(WEB_CHAT, 7, "second");
 
     expect(await dispatcher.tick()).toBe(1);
     await dispatcher.idle();
@@ -513,7 +661,8 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     const provider = gated([reply("never")], { 0: gate });
     const { store, sink, dispatcher, status } = await setup(provider);
     const running = await store.admitWeb(WEB_CHAT, 7, "long job");
-    const queued = await store.admitWeb(WEB_CHAT, 7, "after that");
+    // A report never joins the run, so it is still queued when the stop comes.
+    const queued = await report(store, 7, "after that");
     const route = await store.conversation(WEB_CHAT, 7);
 
     expect(await dispatcher.tick()).toBe(1);
@@ -521,7 +670,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(await dispatcher.stop(route)).toEqual({ stopped: true, cleared: 1 });
 
     expect(await status(running.id)).toBe("cancelled");
-    expect(await status(queued.id)).toBe("cancelled");
+    expect(await status(queued)).toBe("cancelled");
     expect(sink.texts().at(-1)).toContain("[Run cancelled]");
     expect(await dispatcher.tick()).toBe(0);
     expect(await dispatcher.stop(route)).toEqual({ stopped: false, cleared: 0 });

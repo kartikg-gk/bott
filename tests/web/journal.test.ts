@@ -87,27 +87,23 @@ describe.each(backends)("%s backend", (kind) => {
     expect(outbound).toEqual([]);
   });
 
-  it("stops a queued run before it starts and runs the next", async () => {
+  it("stops a queued run before it starts and runs the others together", async () => {
     h = new Harness(kind);
-    const gate = new Gate();
-    const gateway = await h.gateway(gated([reply("first"), reply("third")], { 0: gate }));
+    const provider = gated([reply("both")]);
+    const gateway = await h.gateway(provider);
     const route = await gateway.journal.route(gateway.actor, null);
     const first = await gateway.journal.queue(route, "one");
-    await gateway.dispatch();
-    await gate.reached;
     const second = await gateway.journal.queue(route, "two");
     const third = await gateway.journal.queue(route, "three");
-    await gateway.dispatch();
     expect((await gateway.journal.get(second.run, gateway.actor))?.status).toBe("queued");
 
     expect(await gateway.stopRun(second.run, gateway.actor)).toBe(true);
     expect((await gateway.journal.get(second.run, gateway.actor))?.status).toBe("cancelled");
-    gate.release();
-    await gateway.dispatcher.idle();
     await gateway.dispatch();
     await gateway.dispatcher.idle();
+    expect(provider.requests).toHaveLength(1);
     expect((await gateway.journal.get(first.run, gateway.actor))?.status).toBe("completed");
-    expect((await gateway.journal.get(third.run, gateway.actor))?.answer).toBe("third");
+    expect((await gateway.journal.get(third.run, gateway.actor))?.answer).toBe("both");
   });
 
   it("gives each bot a thread of its own for the person", async () => {

@@ -33,6 +33,81 @@ describe.each(backends)("%s backend", (kind) => {
     expect(await (await call("/api/runs")).json()).toEqual([]);
   });
 
+  it("a run sent while another goes on its bot joins it, and both end with one answer", async () => {
+    h = new Harness(kind);
+    const gate = new Gate();
+    const gateway = await h.gateway(gated([reply("one"), reply("both")], { 0: gate }));
+    const { call } = h.app(gateway);
+    const post = async (text: string) =>
+      (await (await call("/api/runs", { method: "POST", json: { text } })).json()) as {
+        id: string;
+      };
+    const first = await post("first");
+    await gate.reached;
+    const second = await post("then this");
+    // The joined run's own journal says where it went, before the run it joined ends.
+    const joined = await readEvents(await call(`/api/runs/${second.id}/events`), (records) =>
+      records.some((r) => r.type === "run_joined"),
+    );
+    expect(joined.at(-1)).toMatchObject({ type: "run_joined", run: first.id });
+    gate.release();
+
+    const hosting = await readEvents(await call(`/api/runs/${first.id}/events`), finished);
+    expect(hosting).toContainEqual(
+      expect.objectContaining({ type: "message_added", run: second.id, text: "then this" }),
+    );
+    expect(hosting.at(-1)).toMatchObject({ status: "completed", answer: "both" });
+    const rest = await readEvents(await call(`/api/runs/${second.id}/events`), finished);
+    expect(rest.at(-1)).toMatchObject({ status: "completed", answer: "both" });
+    expect(await (await call("/api/runs")).json()).toEqual([]);
+  });
+
+  it("runs queued on an idle conversation start as one, each ending with its answer", async () => {
+    h = new Harness(kind);
+    const provider = gated([reply("together")]);
+    const gateway = await h.gateway(provider);
+    const { call } = h.app(gateway);
+    const route = await gateway.journal.route(gateway.actor, null);
+    const first = await gateway.queueRun(route, "one", undefined);
+    const second = await gateway.queueRun(route, "two", undefined);
+    await gateway.dispatch();
+    await gateway.dispatcher.idle();
+
+    expect(provider.requests).toHaveLength(1);
+    const hosting = await readEvents(await call(`/api/runs/${first.run}/events`), finished);
+    expect(hosting).toContainEqual(
+      expect.objectContaining({ type: "message_added", run: second.run, text: "two" }),
+    );
+    const joined = await readEvents(await call(`/api/runs/${second.run}/events`), finished);
+    expect(joined).toContainEqual(expect.objectContaining({ type: "run_joined", run: first.run }));
+    for (const records of [hosting, joined]) {
+      expect(records.at(-1)).toMatchObject({ status: "completed", answer: "together" });
+    }
+  });
+
+  it("stopping a run that joined another stops the run it joined", async () => {
+    h = new Harness(kind);
+    const gate = new Gate();
+    const gateway = await h.gateway(gated([reply("never")], { 0: gate }));
+    const { call } = h.app(gateway);
+    const post = async (text: string) =>
+      (await (await call("/api/runs", { method: "POST", json: { text } })).json()) as {
+        id: string;
+      };
+    const first = await post("first");
+    await gate.reached;
+    const second = await post("then this");
+    await readEvents(await call(`/api/runs/${second.id}/events`), (records) =>
+      records.some((r) => r.type === "run_joined"),
+    );
+    const stopped = await call(`/api/runs/${second.id}/stop`, { method: "POST" });
+    expect(await stopped.json()).toMatchObject({ status: "cancelled" });
+    await gateway.dispatcher.idle();
+    expect(await (await call(`/api/runs/${first.id}`)).json()).toMatchObject({
+      status: "cancelled",
+    });
+  });
+
   it("streams the run in the same request when asked", async () => {
     h = new Harness(kind);
     const { call } = h.app(await h.gateway(gated([reply("streamed")])));

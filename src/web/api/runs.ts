@@ -22,6 +22,9 @@
  *       tool_started / tool_finished { id, bot, tool, failed }
  *       approval_requested { id, bot, tool, preview, digest, expires }
  *       approval_resolved { id, allowed }
+ *       run_joined { bot, run }       this run's message went into the run `run`, which
+ *                                     answers it; this run then ends as that one does
+ *       message_added { inbox, run, text }  a message joined this run; `run` is its own run
  *       run_usage { input, output, cache_read, cache_write, model_messages, cost_usd, reserved_micros? }
  *       run_finished { ...Run }       (last; the stream ends after it)
  *     A cursor older than the 512 kept events first gets `event: replay_gap` with
