@@ -22,6 +22,7 @@ import { associatedData, MASTER_KEY_VARIABLE, masterKey, Sealer } from "../accou
 import { ACCOUNTS_FILE, AccountStore } from "../accounts/store.ts";
 import { MEMORY_FILES } from "../bots/bots.ts";
 import { NoteShelf, noteFile } from "../bots/notes.ts";
+import { ensureWatchTables } from "../watch/store.ts";
 import type { Database, Param, Row } from "./database.ts";
 import { ensureSchema, SCHEMA_VERSION } from "./schema.ts";
 import { databaseStatus, SCHEMA_MARK } from "./status.ts";
@@ -398,6 +399,8 @@ export async function importLocal(opts: ImportOptions): Promise<Map<string, Coun
   const { target, instance, out } = opts;
   const local = readLocal(opts.source, instance);
   await ensureSchema(target);
+  // Watcher tables are made on first use, so a target that never watched an app lacks them.
+  if (local.tables.has("app_watchers")) await ensureWatchTables(target);
   await checkBots(target, instance, local);
   const plan = await planIds(target, instance, local);
   const counts = await copyInstance(target, instance, local, plan, opts.stateDir);
@@ -506,6 +509,7 @@ export async function importAccounts(opts: AccountsImportOptions): Promise<Accou
   }
 
   await ensureSchema(target);
+  if (plans.some((plan) => plan.local.tables.has("app_watchers"))) await ensureWatchTables(target);
   const hasAccounts = await target.query(
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'",
   );

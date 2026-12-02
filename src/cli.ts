@@ -22,6 +22,7 @@ import { NightlyTidy } from "./runtime/tidy.ts";
 import { type Listening, serveNode } from "./server.ts";
 import { startServer } from "./startup.ts";
 import { Store } from "./store/store.ts";
+import { watchFor } from "./watch/poller.ts";
 
 export interface Io {
   env: Env;
@@ -184,21 +185,26 @@ async function runner(io: Io, config: Config, args: string[]): Promise<number> {
       const gateways = await server.gateways();
       if (!told) io.out(`Running scheduled work for ${gateways.length} instance(s)`);
       told = true;
-      return gateways.map((gateway) => ({
-        store: gateway.store,
-        sessions: gateway.sessions,
-        sink: gateway.channel,
-        instance: gateway.store.ctx.instance,
-        // Bots that have the nightly notes tidy-up switched on get it from this runner.
-        tidy: new NightlyTidy({
+      return gateways.map((gateway) => {
+        const watch = watchFor(gateway);
+        return {
           store: gateway.store,
           sessions: gateway.sessions,
-          stateDir: gateway.runtime.stateDir,
-          folders: gateway.folders,
-        }),
-        // Each job is one run for the per-run limits, as a web run is.
-        ...(gateway.limits ? { wrap: limitedBy(gateway.limits) } : {}),
-      }));
+          sink: gateway.channel,
+          instance: gateway.store.ctx.instance,
+          // Bots that have the nightly notes tidy-up switched on get it from this runner.
+          tidy: new NightlyTidy({
+            store: gateway.store,
+            sessions: gateway.sessions,
+            stateDir: gateway.runtime.stateDir,
+            folders: gateway.folders,
+          }),
+          // Signed-in accounts also have their connected apps watched.
+          ...(watch ? { watch } : {}),
+          // Each job is one run for the per-run limits, as a web run is.
+          ...(gateway.limits ? { wrap: limitedBy(gateway.limits) } : {}),
+        };
+      });
     };
     const sayStopping = () => stopping(io, config);
     io.signal?.addEventListener("abort", sayStopping, { once: true });

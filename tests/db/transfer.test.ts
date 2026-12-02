@@ -8,6 +8,7 @@ import { SqliteDatabase } from "../../src/db/sqlite.ts";
 import { checkDatabase, importLocal } from "../../src/db/transfer.ts";
 import { FactStore } from "../../src/memory/facts.ts";
 import { Store, WEB_CHAT } from "../../src/store/store.ts";
+import { WatchStore } from "../../src/watch/store.ts";
 import { backends, database } from "../support/fakeD1.ts";
 
 const INSTANCE = "0123456789abcdef0123456789abcdef";
@@ -90,6 +91,33 @@ describe.each(backends)("into a %s target", (kind) => {
     // The hosted store opens on the copied rows without adding a second chief.
     const store = await Store.open(db, INSTANCE);
     expect((await store.bots()).map((bot) => bot.id)).toEqual([chief]);
+  });
+
+  it("copies app watchers into a target that never had them", async () => {
+    const { stateDir, source, chief } = await local();
+    const file = new SqliteDatabase(source);
+    const watchers = await WatchStore.open((await Store.open(file, INSTANCE)).ctx);
+    await watchers.add({
+      bot: chief,
+      actor: 7,
+      kind: "github.issue",
+      event: "issues",
+      config: { repo: "acme/app" },
+      every: 300,
+    });
+    await file.close();
+    const db = target();
+    await importLocal({ source, instance: INSTANCE, stateDir, target: db, out: quiet });
+    const copied = await db.query("SELECT instance,bot,kind,event,config FROM app_watchers");
+    expect(copied).toEqual([
+      {
+        instance: INSTANCE,
+        bot: chief,
+        kind: "github.issue",
+        event: "issues",
+        config: JSON.stringify({ repo: "acme/app" }),
+      },
+    ]);
   });
 
   it("copies nothing the second time and counts what was already there", async () => {

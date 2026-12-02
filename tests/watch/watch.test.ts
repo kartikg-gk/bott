@@ -6,7 +6,7 @@ import type { Database } from "../../src/db/database.ts";
 import { setAutomation, wakeupHistory } from "../../src/schedule/wakeups.ts";
 import { Store } from "../../src/store/store.ts";
 import { line } from "../../src/watch/kinds.ts";
-import { AppWatch, deliveryFor } from "../../src/watch/poller.ts";
+import { AppWatch, deliveryFor, watchFor } from "../../src/watch/poller.ts";
 import { EventTaken, WatchStore } from "../../src/watch/store.ts";
 import { type Backend, backends, database } from "../support/fakeD1.ts";
 import { fakeFetch, type Handler, json, status } from "../support/fakeFetch.ts";
@@ -76,6 +76,15 @@ describe.each(backends)("%s backend", (kind: Backend) => {
   }
 
   const signal = () => new AbortController().signal;
+
+  it("gives a runner a watch hook only when the account's bots have apps", async () => {
+    const { store } = await setup();
+    const runner = new AppRunner({ accessToken: async () => "t" });
+    expect(watchFor({ store, sessions: { apps: undefined } })).toBeUndefined();
+    expect(watchFor({ store, sessions: { apps: new BotApps(store, runner) } })).toBeInstanceOf(
+      AppWatch,
+    );
+  });
 
   describe("watcher records", () => {
     it("adds, lists, finds and removes a bot's watchers", async () => {
