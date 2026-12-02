@@ -154,6 +154,10 @@ export class WebChannel implements Sink {
   event(route: Route, e: SessionEvent, context?: EventContext): void {
     if (context?.run) this.journalEvent(context.run, context.bot, e);
     if (!this.shown(route)) return;
+    if (e.type === "notice") {
+      this.publish({ type: "notice", bot: context?.bot ?? null, text: e.text });
+      return;
+    }
     if (e.type !== "tool_execution_start" && e.type !== "tool_execution_end") return;
     const input = e.type === "tool_execution_start" ? e.input : undefined;
     const path =
@@ -171,7 +175,7 @@ export class WebChannel implements Sink {
     });
   }
 
-  /** Writes what a follower of the run needs: partial answers, tool calls and model use. */
+  /** Writes what a follower of the run needs: partial answers, tool calls, notes and model use. */
   private journalEvent(run: string, bot: string, e: SessionEvent): void {
     const state = this.state(run);
     if (e.type === "message_start") {
@@ -190,6 +194,8 @@ export class WebChannel implements Sink {
         tool: e.name,
         failed: e.type === "tool_execution_end" && e.isError,
       });
+    } else if (e.type === "notice") {
+      this.record(run, "notice", { bot, text: e.text });
     } else if (e.type === "message_end" && e.message.role === "assistant") {
       const { usage } = e.message;
       state.usage.model_messages += 1;
