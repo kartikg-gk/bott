@@ -2,7 +2,8 @@
  * Files sent with a message.
  *
  * - POST /api/uploads  multipart/form-data with:
- *     file          one to 10 parts, each at most 10 MiB, 25 MiB for the whole request;
+ *     file          one to 10 parts; each at most BOTT_UPLOAD_MB (4 MB hosted, 10 MB otherwise)
+ *                   and all together at most BOTT_UPLOAD_REQUEST_MB (4 MB hosted, 25 MB otherwise);
  *                   text (txt, md, csv, tsv, json, xml, yaml, html, log), PDF, image
  *                   (png, jpg, gif, webp) or office (docx, xlsx, pptx) files
  *     text?         the message, as POST /api/runs takes it; a note naming the files follows it
@@ -10,7 +11,9 @@
  *     conversation? the earlier messages a hosted run starts from, as a JSON string
  *   -> 202 Run & { files: [{ name, path, size, type }] } with `Location: /api/runs/<id>`.
  *     Each file is saved in the bot's workspace under uploads/, with a name made safe (and
- *     numbered when taken); `path` is relative to the workspace folder.
+ *     numbered when taken); `path` is relative to the workspace folder. A hosted server whose
+ *     bots have no sandbox computer also keeps each file in its database (1.4 MB each at most)
+ *     and lays it into the folder again before later runs.
  *     400 bad form, unknown field, kind of file not taken, too many files or a control name;
  *     404 unknown or temporary bot; 409 no model; 413 a file or the request is too large.
  */
@@ -35,7 +38,7 @@ function earlier(raw: string | undefined): unknown {
 
 async function upload(ctx: Ctx, request: Request): Promise<Response> {
   const { gateway } = ctx;
-  const { fields, files } = await readUpload(request, FIELDS);
+  const { fields, files } = await readUpload(request, FIELDS, gateway.uploads);
   const text = (fields.text ?? "").trim();
   if (text.length > MAX_TEXT) throw new HttpError(400, `Send at most ${MAX_TEXT} characters`);
   if (text && !isPrompt(text)) throw new HttpError(400, "Send control names to /api/messages");
@@ -49,7 +52,9 @@ async function upload(ctx: Ctx, request: Request): Promise<Response> {
   const route = await gateway.journal.route(ctx.actor, chosen);
   const bot = await gateway.store.bot(route.bot ?? (await gateway.store.chief()).id);
   if (!bot) throw new HttpError(404, "No such bot");
-  const saved = await saveUploads(await gateway.sessions.preparedWorkspace(bot), files);
+  const shelf = gateway.sessions.uploads;
+  const ws = await gateway.sessions.preparedWorkspace(bot);
+  const saved = await saveUploads(ws, files, shelf ? { shelf, bot: bot.id } : undefined);
   const message = [text, attachmentNote(saved)].filter(Boolean).join("\n\n");
   const { run } = await gateway.queueRun(route, message, conversation);
   await gateway.dispatch();

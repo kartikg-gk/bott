@@ -1,14 +1,51 @@
 import { HttpError } from "../accounts/http.ts";
 import type { Workspace } from "../agent/tools/workspace.ts";
+import { DATABASE_FILE_BYTES, type UploadShelf } from "../bots/uploads.ts";
 
 /** The folder in a bot's workspace that files sent from the page are saved in. */
 export const UPLOADS_FOLDER = "uploads";
 /** Most files one request may carry. */
 export const MAX_FILES = 10;
-/** Largest single file. */
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-/** Largest whole request, files and fields together. */
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** Room a request gets beyond its cap for the form around the files. */
+const FORM_SLACK = 64 * 1024;
+
+/** How big files sent from the page may be, in bytes. */
+export interface UploadLimits {
+  /** Largest single file. */
+  fileBytes: number;
+  /** Largest whole request, not counting the form around the files. */
+  requestBytes: number;
+}
+
+/** Bytes in one MB as the upload settings count them. */
+const MB = 1_000_000;
+
+function megabytes(env: Record<string, string | undefined>, name: string, max: number) {
+  const raw = env[name]?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || value < 1 || value > max) {
+    throw new Error(`${name} must be a whole number of MB from 1 to ${max}`);
+  }
+  return value;
+}
+
+/**
+ * The upload caps. A hosted function takes request bodies of about 4.5 MB at most, so hosted
+ * defaults stay under that; this machine allows more.
+ */
+export function uploadLimits(
+  env: Record<string, string | undefined>,
+  hosted: boolean,
+): UploadLimits {
+  const file = megabytes(env, "BOTT_UPLOAD_MB", 100) ?? (hosted ? 4 : 10);
+  const request = megabytes(env, "BOTT_UPLOAD_REQUEST_MB", 500) ?? Math.max(file, hosted ? 4 : 25);
+  if (request < file) throw new Error("BOTT_UPLOAD_REQUEST_MB must be at least BOTT_UPLOAD_MB");
+  return { fileBytes: file * MB, requestBytes: request * MB };
+}
+
+/** A size in MB for people to read. */
+const shown = (bytes: number) => `${Number((bytes / MB).toFixed(1))} MB`;
 /** Longest saved name, extension included. */
 const MAX_NAME = 100;
 
@@ -93,9 +130,18 @@ function kindOf(name: string, declared: string): string {
 }
 
 /** Reads the body up to the limit; a 413 past it. */
-async function readCapped(request: Request): Promise<Uint8Array<ArrayBuffer>> {
+async function readCapped(
+  request: Request,
+  limits: UploadLimits,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const cap = limits.requestBytes + FORM_SLACK;
+  const refuse = () =>
+    new HttpError(
+      413,
+      `The upload is larger than this server takes (${shown(limits.requestBytes)}, BOTT_UPLOAD_REQUEST_MB)`,
+    );
   const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > MAX_UPLOAD_BYTES) throw new HttpError(413, "The upload is too large");
+  if (declared > cap) throw refuse();
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array();
   const parts: Uint8Array[] = [];
@@ -104,9 +150,9 @@ async function readCapped(request: Request): Promise<Uint8Array<ArrayBuffer>> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > MAX_UPLOAD_BYTES) {
+    if (size > cap) {
       await reader.cancel().catch(() => {});
-      throw new HttpError(413, "The upload is too large");
+      throw refuse();
     }
     parts.push(value);
   }
@@ -117,12 +163,13 @@ async function readCapped(request: Request): Promise<Uint8Array<ArrayBuffer>> {
 export async function readUpload(
   request: Request,
   fields: ReadonlySet<string>,
+  limits: UploadLimits,
 ): Promise<{ fields: Record<string, string>; files: Checked[] }> {
   const type = request.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("multipart/form-data")) {
     throw new HttpError(400, "Send the files as multipart/form-data");
   }
-  const bytes = await readCapped(request);
+  const bytes = await readCapped(request, limits);
   let form: FormData;
   try {
     form = await new Response(bytes, { headers: { "content-type": type } }).formData();
@@ -136,8 +183,11 @@ export async function readUpload(
       if (files.length === MAX_FILES) {
         throw new HttpError(400, `Send at most ${MAX_FILES} files at once`);
       }
-      if (value.size > MAX_FILE_BYTES) {
-        throw new HttpError(413, `Each file may be at most ${MAX_FILE_BYTES / 1024 / 1024} MiB`);
+      if (value.size > limits.fileBytes) {
+        throw new HttpError(
+          413,
+          `Each file may be at most ${shown(limits.fileBytes)} on this server (BOTT_UPLOAD_MB)`,
+        );
       }
       const name = safeName(value.name);
       files.push({
@@ -155,8 +205,27 @@ export async function readUpload(
   return { fields: values, files };
 }
 
-/** Saves the files in the workspace's uploads folder, giving taken names a number. */
-export async function saveUploads(ws: Workspace, files: Checked[]): Promise<SavedFile[]> {
+/**
+ * Saves the files in the workspace's uploads folder, giving taken names a number. With a shelf,
+ * the database keeps them too, since the workspace does not outlast the request; files too big
+ * for a database row are refused before anything is saved.
+ */
+export async function saveUploads(
+  ws: Workspace,
+  files: Checked[],
+  keep?: { shelf: UploadShelf; bot: string },
+): Promise<SavedFile[]> {
+  if (keep) {
+    const large = files.find((f) => f.data.length > DATABASE_FILE_BYTES);
+    if (large) {
+      throw new HttpError(
+        413,
+        `${large.name} is ${shown(large.data.length)}; without a sandbox computer this server keeps ` +
+          `files in its database, which holds at most ${shown(DATABASE_FILE_BYTES)} each`,
+      );
+    }
+  }
+  const stored = new Set(keep ? (await keep.shelf.list(keep.bot)).map((f) => f.name) : []);
   const saved: SavedFile[] = [];
   for (const file of files) {
     const { stem, ext } = split(file.name);
@@ -167,10 +236,12 @@ export async function saveUploads(ws: Workspace, files: Checked[]): Promise<Save
       target = await ws.realpath(`${UPLOADS_FOLDER}/${name}`);
       if (target === null)
         throw new HttpError(500, "The upload folder is not inside the workspace");
-      if ((await ws.stat(target)) === null && !saved.some((s) => s.name === name)) break;
+      const taken = stored.has(name) || saved.some((s) => s.name === name);
+      if (!taken && (await ws.stat(target)) === null) break;
       if (n > 1000) throw new HttpError(409, `Too many files are already named ${file.name}`);
       name = `${stem.slice(0, MAX_NAME - tail.length - 5)}-${n}${tail}`;
     }
+    await keep?.shelf.put(keep.bot, name, file.type, file.data);
     await ws.writeFile(target, file.data);
     saved.push({
       name,

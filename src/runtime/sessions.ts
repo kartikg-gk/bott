@@ -35,6 +35,7 @@ import {
   savedSession,
 } from "../bots/profiles.ts";
 import { ensureStarters } from "../bots/starters.ts";
+import type { UploadShelf } from "../bots/uploads.ts";
 import { type BotBrowser, browserTools } from "../browser/tools.ts";
 import { type ComputerFactory, makeComputer } from "../computers/index.ts";
 import { type ComputerSettings, computerSettings } from "../computers/settings.ts";
@@ -221,6 +222,8 @@ export class SessionManager {
   browser: BotBrowser | undefined;
   /** The run each working bot's browser belongs to, by bot. */
   private readonly browserRuns = new Map<string, string>();
+  /** Where a hosted server without sandboxes keeps files sent to bots; laid out before a build. */
+  uploads: UploadShelf | undefined;
   /** How many progress notes each run has posted. */
   private readonly notices = new NoticeLimit();
 
@@ -908,6 +911,7 @@ export class SessionManager {
       ensureStarters(this.config.stateDir),
     ]);
     const ws = this.workspaceFor(bot);
+    await this.uploads?.fill(bot.id, ws);
     const sections = [systemAddition(bot, notesDir, ws.memoryPath)];
     const style = STYLES[settings.style as keyof typeof STYLES] ?? "";
     const voice = settings.style === "custom" ? settings.voice : "";

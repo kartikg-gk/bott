@@ -1,6 +1,7 @@
 import { HttpError } from "../accounts/http.ts";
 import type { Account } from "../accounts/store.ts";
 import { FolderMirror } from "../bots/folders.ts";
+import { UploadShelf } from "../bots/uploads.ts";
 import type { ComputerFactory } from "../computers/index.ts";
 import type { Database } from "../db/database.ts";
 import type { ModelLimits } from "../limits/limits.ts";
@@ -18,6 +19,7 @@ import { Store } from "../store/store.ts";
 import { approvalView, WebChannel } from "./channel.ts";
 import { parseEarlier, saveEarlier, takeEarlier, toEntries } from "./earlier.ts";
 import { RunJournal } from "./journal.ts";
+import { UPLOADS_FOLDER, type UploadLimits, uploadLimits } from "./uploads.ts";
 
 /** The person the web page acts for when nothing else says so. */
 export const DEFAULT_ACTOR = 1;
@@ -38,6 +40,8 @@ export interface GatewayOptions {
   clock?: () => number;
   /** Request and spend limits; each run counts against one budget of its own. */
   limits?: ModelLimits;
+  /** How big files sent from the page may be; this machine's defaults when left out. */
+  uploads?: UploadLimits;
   /** Runs wait until the signed-in account has chosen a model and saved a key. */
   requireAccountModel?: boolean;
   /** Long-term memory; left out or off, nothing is recalled or learned. */
@@ -85,6 +89,8 @@ export class Gateway {
     readonly folders: FolderMirror,
     /** Request and spend limits, when set; a run outside the web goes inside `limits.operation`. */
     readonly limits: ModelLimits | undefined,
+    /** How big files sent from the page may be. */
+    readonly uploads: UploadLimits,
   ) {}
 
   static async open(opts: GatewayOptions): Promise<Gateway> {
@@ -92,6 +98,10 @@ export class Gateway {
     const sessions = new SessionManager(opts.runtime, store, opts.providers, opts.computers);
     const folders = new FolderMirror(store, opts.runtime.stateDir, opts.hosted ?? false);
     sessions.folders = folders;
+    // Without a sandbox, a hosted bot's computer forgets its files, so the database keeps them.
+    if (opts.hosted && opts.runtime.computer?.executor !== "daytona") {
+      sessions.uploads = new UploadShelf(store, UPLOADS_FOLDER);
+    }
     const journal = new RunJournal(store);
     const { limits } = opts;
     const channel = new WebChannel(journal);
@@ -178,6 +188,7 @@ export class Gateway {
       learning,
       folders,
       limits,
+      opts.uploads ?? uploadLimits({}, opts.hosted ?? false),
     );
   }
 

@@ -210,6 +210,7 @@ async function remove(ctx: Ctx, _request: Request, params: Record<string, string
     "UPDATE routes SET bot=?,session=NULL,session_file=NULL WHERE instance=? AND bot=?",
     [chief.id, instance, bot.id],
   );
+  await ctx.gateway.sessions.uploads?.forget(bot.id);
   await db.run("DELETE FROM bots WHERE instance=? AND id=?", [instance, bot.id]);
   return fresh({ deleted: bot.id });
 }
