@@ -1106,7 +1106,7 @@ export class SessionManager {
     if (refused) return errorOutput(refused);
     const { text } = parsed.data;
     live?.listener?.({ type: "notice", text });
-    let said = "What the person sees.";
+    let said = "Your note is on the person's page.";
     const runner = this.apps?.runner;
     const send = runner?.services.telegramSend;
     if (runner && send && (await runner.configured("telegram").catch(() => false))) {
