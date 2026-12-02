@@ -30,6 +30,7 @@ const text = (t: string) => ({ type: "text", text: t }) as const;
 const call = (id: string, name: string, input: unknown = {}) =>
   ({ type: "call", id, name, input }) as const;
 const user = (t: string): TranscriptEntry => ({ role: "user", content: [text(t)] });
+const said = (messages: TranscriptEntry[] = []) => messages.map((m) => textOf(m.content));
 
 function open(id: string, provider: FakeProvider, extra: Partial<SessionOptions> = {}) {
   return AgentSession.open({
@@ -481,6 +482,53 @@ describe("AgentSession", () => {
     await untilSettled(session);
     expect(JSON.stringify(provider.requests[1]?.messages.at(-1))).toContain("and then");
     expect((await session.request("steer", {})).success).toBe(false);
+  });
+
+  it("a keyed steer message says when the run takes it", async () => {
+    const provider = fakeProvider([
+      reply([call("c1", "Bash", { command: "ls" })]),
+      reply([text("seen")]),
+    ]);
+    const session = await open("s11", provider);
+    await session.request("prompt", { message: "start" });
+    const seen = await untilSettled(session, async (e) => {
+      if (e.type === "tool_execution_start") {
+        await session.request("steer", { message: "also this", key: "41", requireActive: true });
+      }
+    });
+    const kinds = seen.map((e) => e.type);
+    // The message waits for the tool call to end, then goes in before the next model request.
+    expect(kinds.indexOf("steered")).toBeGreaterThan(kinds.indexOf("tool_execution_end"));
+    expect(seen.find((e) => e.type === "steered")).toMatchObject({ key: "41" });
+    expect(said(provider.requests[1]?.messages).at(-1)).toBe("also this");
+    expect(seen.at(-1)).not.toHaveProperty("unread");
+  });
+
+  it("a keyed steer message the run never took comes back as unread", async () => {
+    const failing: StreamEvent[] = [
+      { type: "start", model: "m" },
+      { type: "error", message: "model down" },
+    ];
+    let steered = false;
+    const provider: FakeProvider = {
+      id: "fake",
+      requests: [],
+      async *stream(req) {
+        provider.requests.push(req);
+        if (!steered) {
+          steered = true;
+          await session.request("steer", { message: "late", key: "7", requireActive: true });
+          await session.request("steer", { message: "unkeyed" });
+        }
+        yield* failing;
+      },
+    };
+    const session = await open("s12", provider);
+    await session.request("prompt", { message: "start" });
+    const seen = await untilSettled(session);
+    expect(seen.at(-1)).toMatchObject({ type: "agent_settled", outcome: "failed", unread: ["7"] });
+    // Only keyed messages are handed back; others wait for the next run as before.
+    expect((await session.request("get_state")).data).toMatchObject({ pendingMessageCount: 1 });
   });
 
   it("steer and follow_up with requireActive are refused when idle", async () => {

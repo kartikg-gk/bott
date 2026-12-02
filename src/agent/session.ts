@@ -67,7 +67,16 @@ export type SessionEvent =
     }
   | { type: "compaction_start"; reason: "manual" | "threshold" }
   | { type: "compaction_end"; reason: "manual" | "threshold"; summary?: string; error?: string }
-  | { type: "agent_settled"; outcome: Outcome; state: SessionState; error?: string }
+  /** A steer message sent with a key went into the conversation, ahead of the next model request. */
+  | { type: "steered"; key: string }
+  | {
+      type: "agent_settled";
+      outcome: Outcome;
+      state: SessionState;
+      error?: string;
+      /** Keys of steer messages the run ended before taking; they are no longer held. */
+      unread?: string[];
+    }
   | SessionResponse;
 
 /** A command reply: `data` on success, `error` on failure. */
@@ -130,6 +139,12 @@ export const APPROVAL_SECONDS = 300;
 const MAX_TIMER = 2 ** 31 - 1;
 const wallClock = () => Date.now() / 1000;
 
+/** A message waiting to join the run; `key` is the sender's name for it, when it wants word back. */
+interface Steer {
+  entry: TranscriptEntry;
+  key?: string;
+}
+
 const userEntry = (text: string): TranscriptEntry => ({
   role: "user",
   content: [{ type: "text", text }],
@@ -144,7 +159,7 @@ export class AgentSession {
   private model: string;
   private run: Promise<void> | undefined;
   private controller: AbortController | undefined;
-  private steering: TranscriptEntry[] = [];
+  private steering: Steer[] = [];
   private followUps: TranscriptEntry[] = [];
   private readonly approvals = new Map<string, (allow: boolean) => void>();
   private readonly queue: SessionEvent[] = [];
@@ -248,7 +263,13 @@ export class AgentSession {
         if (args.requireActive === true && !this.run) {
           throw new Error(`There is no active run to take this ${command} message.`);
         }
-        (command === "steer" ? this.steering : this.followUps).push(userEntry(text));
+        if (command === "follow_up") this.followUps.push(userEntry(text));
+        else {
+          const key = typeof args.key === "string" ? args.key : undefined;
+          this.steering.push(
+            key === undefined ? { entry: userEntry(text) } : { entry: userEntry(text), key },
+          );
+        }
         return undefined;
       }
       case "respond_to_approval": {
@@ -398,7 +419,7 @@ export class AgentSession {
         prompts: [prompt],
         tools: this.tools,
         signal,
-        steering: () => this.steering.splice(0),
+        steering: () => this.takeSteering(),
         followUps: () => this.followUps.splice(0),
         // A reviewed tool asks every time; it is refused outright only when the policy denies.
         beforeToolCall: (call) => {
@@ -444,13 +465,39 @@ export class AgentSession {
       error = `Could not save the session: ${err instanceof Error ? err.message : String(err)}`;
     }
     this.saving = Promise.resolve();
+    // Taken together with clearing the run, so no keyed message is accepted and then lost.
+    const unread = this.dropKeyedSteering();
     this.run = undefined;
     this.emit({
       type: "agent_settled",
       outcome,
       state: this.state(),
       ...(error ? { error } : {}),
+      ...(unread.length > 0 ? { unread } : {}),
     });
+  }
+
+  /** Hands the waiting steer messages to the loop, saying which keyed ones went in. */
+  private takeSteering(): TranscriptEntry[] {
+    const taken = this.steering.splice(0);
+    for (const steer of taken) {
+      if (steer.key !== undefined) this.emit({ type: "steered", key: steer.key });
+    }
+    return taken.map((steer) => steer.entry);
+  }
+
+  /**
+   * Removes the keyed steer messages still waiting and returns their keys. Their sender takes
+   * them back; messages without a key stay for the next run.
+   */
+  private dropKeyedSteering(): string[] {
+    const keys: string[] = [];
+    this.steering = this.steering.filter((steer) => {
+      if (steer.key === undefined) return true;
+      keys.push(steer.key);
+      return false;
+    });
+    return keys;
   }
 
   private persist(entry: TranscriptEntry): void {
