@@ -67,6 +67,9 @@ export type SessionEvent =
     }
   /** A progress note the bot posted for the person while it works. */
   | { type: "notice"; text: string }
+  /** The bot asked the person for a named secret; its value never travels in an event. */
+  | { type: "secret_requested"; id: string; name: string; reason: string }
+  | { type: "secret_resolved"; id: string; name: string; given: boolean }
   | { type: "compaction_start"; reason: "manual" | "threshold" }
   | { type: "compaction_end"; reason: "manual" | "threshold"; summary?: string; error?: string }
   /** A steer message sent with a key went into the conversation, ahead of the next model request. */

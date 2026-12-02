@@ -60,6 +60,30 @@ function computer(cli: DockerCli, network: "open" | "closed" = "closed") {
 
 const opts = () => ({ timeoutMs: 10_000, signal: new AbortController().signal, env: {} });
 
+describe("docker secrets", () => {
+  it("names each secret on the command line and passes its value only in the environment", async () => {
+    const seen: { args: string[]; env?: Record<string, string | undefined> }[] = [];
+    const cli: DockerCli = async (args, options) => {
+      seen.push({ args, ...(options?.env ? { env: options.env } : {}) });
+      if (args[0] === "inspect" && args[2] === "{{.State.Running}}") {
+        return { code: 0, stdout: Buffer.from("true"), stderr: "", timedOut: false };
+      }
+      if (args[0] === "inspect" && args[2] === "{{.HostConfig.NetworkMode}}") {
+        return { code: 0, stdout: Buffer.from("none"), stderr: "", timedOut: false };
+      }
+      if (args[0] === "inspect") {
+        return { code: 0, stdout: Buffer.from(RO_MOUNT), stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: Buffer.alloc(0), stderr: "", timedOut: false };
+    };
+    await computer(cli).run("env", { ...opts(), secrets: { SERVICE_TOKEN: "tok-value" } });
+    const exec = seen.find((s) => s.args[0] === "exec");
+    expect(exec?.args).toEqual(expect.arrayContaining(["-e", "SERVICE_TOKEN"]));
+    expect(JSON.stringify(exec?.args)).not.toContain("tok-value");
+    expect(exec?.env?.SERVICE_TOKEN).toBe("tok-value");
+  });
+});
+
 describe("docker computer", () => {
   it("creates a locked-down container on first use and runs commands in it", async () => {
     const { cli, calls } = fakeDocker({

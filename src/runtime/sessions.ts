@@ -10,6 +10,7 @@ import type { ModelProvider } from "../agent/providers/types.ts";
 import { recap } from "../agent/recap.ts";
 import {
   AgentSession,
+  APPROVAL_SECONDS,
   type HostTool,
   type HostToolCall,
   type Outcome,
@@ -34,6 +35,7 @@ import {
   STYLES,
   savedSession,
 } from "../bots/profiles.ts";
+import { type BotSecrets, secretNameProblem } from "../bots/secrets.ts";
 import { ensureStarters } from "../bots/starters.ts";
 import type { UploadShelf } from "../bots/uploads.ts";
 import { type BotBrowser, browserTools } from "../browser/tools.ts";
@@ -45,7 +47,16 @@ import type { Store } from "../store/store.ts";
 import { observeEvent } from "../tracing.ts";
 import { SetupError } from "./errors.ts";
 import { answerOwnCall, OWN_TOOL_NAMES, ownTools } from "./ownTools.ts";
-import { MAX_NOTICE_TEXT, NOTIFY, NoticeLimit, notifyInput, notifyTool } from "./runTools.ts";
+import {
+  MAX_NOTICE_TEXT,
+  NOTIFY,
+  NoticeLimit,
+  notifyInput,
+  notifyTool,
+  REQUEST_SECRET,
+  requestSecretTool,
+  secretRequestInput,
+} from "./runTools.ts";
 import { type Agents, answerTeamCall, jobTools, teamTools } from "./team.ts";
 
 export interface RuntimeConfig {
@@ -224,6 +235,8 @@ export class SessionManager {
   private readonly browserRuns = new Map<string, string>();
   /** Where a hosted server without sandboxes keeps files sent to bots; laid out before a build. */
   uploads: UploadShelf | undefined;
+  /** The account's bot secrets; without it bots cannot ask for or use any. */
+  secrets: BotSecrets | undefined;
   /** How many progress notes each run has posted. */
   private readonly notices = new NoticeLimit();
 
@@ -918,7 +931,8 @@ export class SessionManager {
     sections.push(["# Speaking style", style, voice].filter(Boolean).join("\n"));
     if (plugins.length > 0) sections.push(`# Apps\nYou may use these apps: ${plugins.join(", ")}.`);
     const system = buildSystem({ base: BASE, instructions: sections.join("\n\n"), skills });
-    const tools = [...fileTools(ws), shellTool(ws)];
+    const vault = this.secrets;
+    const tools = [...fileTools(ws), shellTool(ws, vault ? () => vault.env(bot.id) : undefined)];
     const browser = (await this.browser?.available()) ? "all" : "none";
     const signature = JSON.stringify([
       system,
@@ -963,6 +977,8 @@ export class SessionManager {
         ...(bot.chief ? [...teamTools(), ...jobTools()] : jobTools()),
         ...ownTools(),
         notifyTool(),
+        // Nobody is there to answer during a scheduled run.
+        ...(this.secrets && !opts.unattended ? [requestSecretTool()] : []),
         ...(apps ? [apps.loader(built.apps)] : []),
         ...(this.browser && built.browser !== "none" ? browserTools(built.browser === "all") : []),
       ],
@@ -974,6 +990,9 @@ export class SessionManager {
         }
         if (apps?.owns(call.name)) return apps.call(bot, call.name, call.input, signal);
         if (call.name === NOTIFY) return this.notice(bot, call.input, made);
+        if (call.name === REQUEST_SECRET) {
+          return this.askSecret(bot, call, made, signal, opts.unattended === true);
+        }
         if (this.browser?.owns(call.name)) {
           const run = this.browserRuns.get(bot.id);
           if (built.browser === "none" || run === undefined) return errorOutput("Unknown tool");
@@ -1038,6 +1057,43 @@ export class SessionManager {
       opts.model,
     );
     return made;
+  }
+
+  /**
+   * Shows the person the bot's request for a secret and waits, as long as an approval would, for
+   * a value to be saved. The value itself never comes back here; only whether one arrived.
+   */
+  private async askSecret(
+    bot: Bot,
+    call: HostToolCall,
+    live: Live | undefined,
+    signal: AbortSignal,
+    unattended: boolean,
+  ): Promise<ToolOutput> {
+    const vault = this.secrets;
+    if (!vault) return errorOutput("Unknown tool");
+    if (unattended) {
+      return errorOutput(
+        "A scheduled run cannot ask for secrets. Ask the person in a conversation instead.",
+      );
+    }
+    const parsed = secretRequestInput.safeParse(call.input);
+    if (!parsed.success) {
+      return errorOutput("Give the secret's name and a reason of at most 300 characters.");
+    }
+    const { name, reason } = parsed.data;
+    const problem = secretNameProblem(name);
+    if (problem) return errorOutput(problem);
+    live?.listener?.({ type: "secret_requested", id: call.id, name, reason });
+    const ms = (this.config.approvalSeconds ?? APPROVAL_SECONDS) * 1000;
+    const given = await vault.wait(bot.id, name, { ms, signal }).catch(() => false);
+    live?.listener?.({ type: "secret_resolved", id: call.id, name, given });
+    const said = given
+      ? `${name} is set. Every command you run now has it in the environment variable ${name}. ` +
+        "You will not see the value; output that repeats it is hidden."
+      : `No value for ${name} arrived. Carry on without it, or tell the person in your answer ` +
+        "that they can add it under this bot's secrets.";
+    return { content: [{ type: "text", text: said }] };
   }
 
   /** Posts a bot's progress note to its run and, when the account linked one, to Telegram. */

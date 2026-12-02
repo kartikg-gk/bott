@@ -87,8 +87,13 @@ export function daytonaComputer(opts: DaytonaOptions): Workspace {
     await current?.[Symbol.asyncDispose]().catch(() => {});
   }
 
-  async function exec(box: Sandbox, command: string, seconds: number) {
-    return box.process.executeCommand(command, SANDBOX_ROOT, undefined, seconds);
+  async function exec(
+    box: Sandbox,
+    command: string,
+    seconds: number,
+    secrets?: Record<string, string>,
+  ) {
+    return box.process.executeCommand(command, SANDBOX_ROOT, secrets, seconds);
   }
 
   async function start(): Promise<Sandbox> {
@@ -184,7 +189,7 @@ export function daytonaComputer(opts: DaytonaOptions): Workspace {
         run.signal.addEventListener("abort", onAbort, { once: true });
         if (run.signal.aborted) onAbort();
       });
-      const done = exec(box, command, seconds).then(
+      const done = exec(box, command, seconds, run.secrets).then(
         (r): RunResult => ({
           code: r.exitCode,
           stdout: r.result ?? "",

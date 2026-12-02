@@ -13,6 +13,11 @@ export interface RunOptions {
   timeoutMs: number;
   signal: AbortSignal;
   env: Record<string, string | undefined>;
+  /**
+   * Values the person gave the bot, set as environment variables for this command only. Each
+   * computer passes them so that they never appear in a command line.
+   */
+  secrets?: Record<string, string>;
 }
 
 export type FileKind = "file" | "directory" | "other";
@@ -173,7 +178,8 @@ export function localWorkspace(root: string): Workspace {
   return {
     root,
     async run(command, opts) {
-      const base = { cwd: root, env: opts.env, timeoutMs: opts.timeoutMs, signal: opts.signal };
+      const env = opts.secrets ? { ...opts.env, ...opts.secrets } : opts.env;
+      const base = { cwd: root, env, timeoutMs: opts.timeoutMs, signal: opts.signal };
       const result = hasBash()
         ? await capture("bash", ["-c", command], base)
         : await capture(command, [], { ...base, shell: true });

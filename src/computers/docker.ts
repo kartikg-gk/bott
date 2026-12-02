@@ -26,6 +26,8 @@ export interface CliOptions {
   signal?: AbortSignal;
   /** Most bytes kept per stream. */
   limit?: number;
+  /** Variables added to the `docker` program's own environment, which `exec -e NAME` passes on. */
+  env?: Record<string, string>;
 }
 
 /** Runs one `docker` command. */
@@ -47,6 +49,7 @@ export const dockerCli: DockerCli = async (args, opts = {}) => {
     timeoutMs: opts.timeoutMs ?? CLI_TIMEOUT_MS,
     signal: opts.signal,
     limit: opts.limit,
+    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   return { ...result, stderr: result.stderr.toString("utf8") };
 };
@@ -197,9 +200,14 @@ export function dockerComputer(opts: DockerOptions): Workspace {
       // nothing running in there.
       const seconds = Math.max(1, Math.ceil(run.timeoutMs / 1000));
       const began = Date.now();
+      // `-e NAME` with no value takes it from the docker program's environment, so a secret's
+      // value never shows in a command line.
+      const secrets = run.secrets ?? {};
+      const named = Object.keys(secrets).flatMap((name) => ["-e", name]);
       const result = await cli(
         [
           "exec",
+          ...named,
           "-w",
           CONTAINER_ROOT,
           opts.name,
@@ -207,7 +215,11 @@ export function dockerComputer(opts: DockerOptions): Workspace {
           "-c",
           `timeout -s KILL ${seconds} sh -c ${quote(command)}`,
         ],
-        { timeoutMs: run.timeoutMs + EXEC_GRACE_MS, signal: run.signal },
+        {
+          timeoutMs: run.timeoutMs + EXEC_GRACE_MS,
+          signal: run.signal,
+          ...(named.length > 0 ? { env: secrets } : {}),
+        },
       );
       return {
         code: result.code,

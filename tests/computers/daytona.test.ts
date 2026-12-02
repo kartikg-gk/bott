@@ -111,6 +111,14 @@ describe("daytona computer", () => {
     expect(files?.has(`${SANDBOX_MEMORY}/notes.txt`)).toBe(false);
   });
 
+  it("sends the bot's secrets as the command's environment", async () => {
+    const ws = computer();
+    await ws.run("env", { ...opts(), secrets: { SERVICE_TOKEN: "tok-value" } });
+    const sent = fake.seen.filter((s) => s.path.endsWith("/process/execute")).at(-1);
+    expect(JSON.parse(sent?.body ?? "{}")).toMatchObject({ envs: { SERVICE_TOKEN: "tok-value" } });
+    expect(JSON.parse(sent?.body ?? "{}").command).not.toContain("tok-value");
+  });
+
   it("makes a closed sandbox when the network setting is closed", async () => {
     await computer({ network: "closed" }).run("true", opts());
     expect(fake.sandboxes.get("bott-bot-main-abc")?.networkBlockAll).toBe(true);

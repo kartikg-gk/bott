@@ -15,6 +15,7 @@
  *     { type: "approval", id, run, bot, tool, preview, digest, expires }
  *     { type: "approval_resolved", id, allowed }
  *     { type: "notice", bot, text }   a progress note the bot posted with its notify tool
+ *     { type: "secret_requested", id, bot, name, reason }, { type: "secret_resolved", id, bot, name, given }
  *   with a comment line at least every 15 seconds. Only the main conversation is shown here.
  */
 

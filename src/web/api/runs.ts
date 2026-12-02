@@ -26,6 +26,7 @@
  *                                     answers it; this run then ends as that one does
  *       message_added { inbox, run, text }  a message joined this run; `run` is its own run
  *       notice { bot, text }          a progress note (at most 10 a run, 500 characters each)
+ *       secret_requested { id, bot, name, reason }   secret_resolved { id, bot, name, given }
  *       run_usage { input, output, cache_read, cache_write, model_messages, cost_usd, reserved_micros? }
  *       run_finished { ...Run }       (last; the stream ends after it)
  *     A cursor older than the 512 kept events first gets `event: replay_gap` with
