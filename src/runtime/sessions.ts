@@ -598,7 +598,7 @@ export class SessionManager {
         unattended: true,
         thinking: this.config.thinking,
       });
-      live = new Live(session, bot.id, "", null, this.now());
+      live = new Live(session, bot.id, "", null, this.now(), provider.id, this.config.model);
       live.busy = true;
       this.delegations.add(live);
       const current = live;
