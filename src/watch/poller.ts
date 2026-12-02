@@ -32,6 +32,18 @@ export interface AppWatchOptions {
   kinds?: Record<string, WatchKind>;
 }
 
+/**
+ * The watch hook for one account's runner: present when the account's bots have apps, which is
+ * only for signed-in accounts.
+ */
+export function watchFor(gateway: {
+  store: Store;
+  sessions: { apps: BotApps | undefined };
+}): AppWatch | undefined {
+  const apps = gateway.sessions.apps;
+  return apps ? new AppWatch({ store: gateway.store, apps }) : undefined;
+}
+
 /** A delivery ID the wake-up queue takes: the provider's own ID when it fits, else its hash. */
 export function deliveryFor(id: string): string {
   if (DELIVERY_ID.test(id)) return id;
