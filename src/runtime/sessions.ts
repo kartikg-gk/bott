@@ -202,6 +202,8 @@ export class SessionManager {
   private readonly creating = new Mutex();
   /** Bots running a prompt or delegation in this process. */
   private readonly activeBots = new Set<string>();
+  /** Bots running scheduled or event work in this process. */
+  private readonly scheduledBots = new Set<string>();
   /** Hosted transcripts, kept for as long as this manager lives. */
   private readonly memory = memorySessionStore();
   private readonly timer: NodeJS.Timeout;
@@ -463,6 +465,12 @@ export class SessionManager {
       detached?: boolean;
       /** Nobody can answer approvals during this run, so calls needing one are refused. */
       unattended?: boolean;
+      /**
+       * Scheduled or event work. It starts only while no person's work holds the bot, then runs
+       * in a conversation of its own and holds the bot only against other scheduled work, so a
+       * person's message to the bot never waits for it.
+       */
+      scheduled?: boolean;
     },
   ): Promise<Answer> {
     const target = await this.store.bot(bot.id);
@@ -485,9 +493,13 @@ export class SessionManager {
       signal?: AbortSignal;
       detached?: boolean;
       unattended?: boolean;
+      scheduled?: boolean;
     },
   ): Promise<Answer> {
-    const releaseBot = await this.holdBot(target.id, false);
+    const scheduled = opts.scheduled === true;
+    const releaseBot = scheduled
+      ? await this.holdScheduled(target.id)
+      : await this.holdBot(target.id, false);
     let id: string | undefined;
     let sessionFile: string | null = null;
     let release: (() => void) | undefined;
@@ -497,12 +509,12 @@ export class SessionManager {
     opts.signal?.addEventListener("abort", stop, { once: true });
     try {
       const detached = opts.detached === true;
+      // Scheduled work never resumes the session people and delegations share.
+      const own = detached || scheduled;
       const saved =
-        this.config.sessionsDir === null || detached
-          ? null
-          : await savedFile(this.store, target.id);
+        this.config.sessionsDir === null || own ? null : await savedFile(this.store, target.id);
       id = saved ? basename(saved, ".jsonl") : randomUUID();
-      sessionFile = saved ?? (detached ? null : await this.newFile(id));
+      sessionFile = saved ?? (own ? null : await this.newFile(id));
       if (!saved && sessionFile) await rememberSession(this.store, target.id, { sessionFile });
       release = await this.lockFor(sessionKey(id)).acquire();
       // A cached copy would miss this run's messages; it reloads on its next use.
@@ -523,10 +535,8 @@ export class SessionManager {
       // Nothing awaits between this check and the prompt, so a stop cannot fall between them.
       if (opts.signal?.aborted) return { text: "", outcome: "cancelled" };
       const answer = await this.run(live, task, opts.onEvent);
-      if (!detached) {
-        await rememberSession(this.store, target.id, { sessionFile });
-        await recordChat(this.store, target.id, "assistant", answer.text);
-      }
+      if (!own) await rememberSession(this.store, target.id, { sessionFile });
+      if (!detached) await recordChat(this.store, target.id, "assistant", answer.text);
       return answer;
     } finally {
       opts.signal?.removeEventListener("abort", stop);
@@ -703,6 +713,38 @@ export class SessionManager {
         this.activeBots.delete(botId);
         unlock();
       }
+    };
+  }
+
+  /**
+   * Holds a bot for scheduled work. The bot must be free of people's work when it starts, which
+   * is checked by taking and giving back its usual hold. After that only other scheduled work is
+   * kept out, in this process by a set and across processes by a lease of its own.
+   */
+  private async holdScheduled(botId: string): Promise<() => Promise<void>> {
+    await (await this.holdBot(botId, false))();
+    if (this.scheduledBots.has(botId)) throw new BotBusy();
+    this.scheduledBots.add(botId);
+    const lease = new Lease(this.store.ctx.db, `bot-scheduled-${botId}`, {
+      ttlSeconds: BOT_LEASE_SECONDS,
+      clock: () => this.now() * 1000,
+    });
+    let held = false;
+    try {
+      held = await lease.acquire();
+    } finally {
+      if (!held) this.scheduledBots.delete(botId);
+    }
+    if (!held) throw new BotBusy();
+    const renewal = setInterval(
+      () => void lease.renew().catch(() => {}),
+      (BOT_LEASE_SECONDS * 1000) / 3,
+    );
+    renewal.unref();
+    return async () => {
+      clearInterval(renewal);
+      await lease.release().catch(() => {});
+      this.scheduledBots.delete(botId);
     };
   }
 

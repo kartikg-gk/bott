@@ -514,18 +514,19 @@ describe.each(SOURCES)("a database file written before the switch, from schema %
     const jobs = Object.fromEntries(
       (await opened.store.jobs({ history: true })).map((job) => [job.task, job]),
     );
+    // The person's messages queued a minute ago go before the due work of the bots they wait
+    // for, so these two are left as they were, missed or not, until those messages have run.
     expect(jobs["Tidy the notes."]).toMatchObject({
       status: "active",
       running: false,
-      lastStatus: "completed",
-      lastRun: NOW,
-      nextRun: NOW + 600,
+      lastStatus: null,
+      nextRun: WRITTEN - 3,
     });
     expect(jobs["Stale check."]).toMatchObject({
       status: "active",
       running: false,
-      lastStatus: "missed",
-      nextRun: NOW + 3600,
+      lastStatus: null,
+      nextRun: WRITTEN - 973,
     });
     expect(jobs["Thank the payer."]).toMatchObject({ running: false, lastStatus: "completed" });
     expect(jobs["Check the inbox."]).toMatchObject({ nextRun: WRITTEN + 3624, lastStatus: null });
@@ -547,10 +548,7 @@ describe.each(SOURCES)("a database file written before the switch, from schema %
     );
     expect(approval).toEqual([{ decision: "denied", source: "restart" }]);
     expect((await opened.store.items()).map((item) => item.status)).toEqual(["pending", "prompt"]);
-    expect(sink.sent.map((m) => m.text).sort()).toEqual([
-      "Job #7 (Writer), completed:\nDone.",
-      "Job #8 (Chief of Staff), completed:\nDone.",
-    ]);
+    expect(sink.sent.map((m) => m.text)).toEqual(["Job #7 (Writer), completed:\nDone."]);
     expect(await snapshot(db)).toEqual(before);
     expect(await db.query("PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }]);
     expect(await db.query("PRAGMA foreign_key_check")).toEqual([]);

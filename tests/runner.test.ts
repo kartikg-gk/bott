@@ -8,8 +8,10 @@ import type { Bot } from "../src/bots/bots.ts";
 import type { Database } from "../src/db/database.ts";
 import { Lease } from "../src/db/leases.ts";
 import { runRunner, runRunners } from "../src/runner.ts";
+import { Dispatcher } from "../src/runtime/dispatcher.ts";
 import { type RuntimeConfig, SessionManager } from "../src/runtime/sessions.ts";
 import { receiveWakeup, wakeupHistory } from "../src/schedule/wakeups.ts";
+import { PEOPLE_WAIT_SECONDS } from "../src/store/inbox.ts";
 import { MISSED_GRACE, Store } from "../src/store/store.ts";
 import { type Backend, backends, database } from "./support/fakeD1.ts";
 import { MemorySink } from "./support/memorySink.ts";
@@ -265,6 +267,79 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     await once();
     expect(sink.texts()).toHaveLength(1);
     expect(prompts).toHaveLength(1);
+  });
+
+  it("a person's message waiting for the bot goes before its due job", async () => {
+    const { db, store, addJob, once, prompts } = await setup(["checked"]);
+    const id = await addJob();
+    // The same conversation the job reports to, on the same bot.
+    const message = await store.admitWeb(1, 1, "are you there?");
+    await once();
+    expect(await store.job(id)).toMatchObject({ running: false, lastRun: null, nextRun: NOW - 1 });
+    expect(prompts).toEqual([]);
+
+    // Once the message has run, the job goes.
+    await db.run("UPDATE inbox SET status='completed' WHERE id=?", [message.id]);
+    await once();
+    expect(await store.job(id)).toMatchObject({ lastStatus: "completed", lastRun: NOW });
+  });
+
+  it("a message nobody has started for a long time does not hold a job back", async () => {
+    const { store, addJob, once, clock } = await setup(["checked"]);
+    const id = await addJob();
+    await store.admitWeb(1, 1, "are you there?");
+    clock.set(NOW + PEOPLE_WAIT_SECONDS + 1);
+    await once();
+    expect(await store.job(id)).toMatchObject({ lastStatus: "completed" });
+  });
+
+  it("a report or a message to another bot does not hold a job back", async () => {
+    const { store, chief, addJob, once } = await setup(["checked"]);
+    const id = await addJob();
+    const writer = await store.createBot({ name: "Writer", role: "Writes." });
+    await store.switchBot(await store.conversation(1, 2), writer.id);
+    await store.admitWeb(1, 2, "write something");
+    const task = await store.addTask({
+      chat: 1,
+      user: 1,
+      actor: 1,
+      thread: 0,
+      bot: chief.id,
+      goal: "look",
+      policy: "auto",
+      followUp: false,
+    });
+    await store.addReport(task, "looked");
+    await once();
+    expect(await store.job(id)).toMatchObject({ lastStatus: "completed" });
+  });
+
+  it("a running job does not hold back a person's message to its bot", async () => {
+    const { store, sessions, sink, addJob, loop, hung, letGo, prompts } = await setup([
+      HOLD,
+      "here I am",
+    ]);
+    const id = await addJob();
+    const waiting = hung();
+    const runner = loop();
+    await waiting;
+
+    const dispatcher = new Dispatcher(store, sessions, sink);
+    const message = await store.admitWeb(1, 1, "are you there?");
+    expect(await dispatcher.tick()).toBe(1);
+    await dispatcher.idle();
+    const status = await store.inboxStatuses([message.id]);
+    expect(status.get(message.id)).toBe("completed");
+    expect(sink.texts()).toEqual(["here I am"]);
+    // The job keeps a conversation of its own: the person's run never saw its task.
+    expect(prompts[1]).toContain("are you there?");
+    expect(await store.job(id)).toMatchObject({ running: true });
+
+    letGo();
+    await until(async () => (await store.job(id))?.running === false);
+    expect(await store.job(id)).toMatchObject({ lastStatus: "completed", lastAnswer: "held" });
+    runner.stop.abort();
+    await runner.done;
   });
 
   it("drops messages older than the retention period when it looks for work", async () => {

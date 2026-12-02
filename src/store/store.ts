@@ -220,6 +220,11 @@ export class Store {
     return inbox.statuses(this.ctx, ids);
   }
 
+  /** Bots a person's message waits for or runs on; null stands for the chief. */
+  botsPeopleWaitOn() {
+    return inbox.botsPeopleWaitOn(this.ctx);
+  }
+
   addReport(taskId: number, text: string) {
     return inbox.addReport(this.ctx, taskId, text);
   }

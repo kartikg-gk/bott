@@ -69,6 +69,9 @@ export interface TaskNotice {
   text: string;
 }
 
+/** How long a person's waiting message keeps scheduled work on its bot back, in seconds. */
+export const PEOPLE_WAIT_SECONDS = 900;
+
 /** Statuses of items waiting to be dispatched. */
 const WAITING = "('pending','prompt','rejected')";
 
@@ -340,6 +343,24 @@ export async function openApprovals(ctx: StoreContext, user: number): Promise<Op
     digest: String(row.digest),
     expires: Number(row.expires),
   }));
+}
+
+/**
+ * The bots that a person's message is waiting for or running on, by the conversation it was
+ * sent to. A conversation that names no bot is the chief's, given here as null. Reports of
+ * background work are not people's messages and are left out. A message still waiting after
+ * `PEOPLE_WAIT_SECONDS` has nobody about to start it, so it holds nothing back.
+ */
+export async function botsPeopleWaitOn(ctx: StoreContext): Promise<(string | null)[]> {
+  const rows = await ctx.db.query(
+    "SELECT DISTINCT r.bot FROM inbox i LEFT JOIN routes r ON r.instance=i.instance " +
+      "AND r.chat=i.chat AND r.user=coalesce(i.route_user,i.user) AND r.thread=i.thread " +
+      "WHERE i.instance=? AND i.id<=CAST(? AS INTEGER) AND (i.status IN " +
+      "('dispatching','running','delivering','cancelling') OR (i.status IN ('pending','prompt') " +
+      "AND i.created>?))",
+    [ctx.instance, REPORT_IDS, ctx.clock() - PEOPLE_WAIT_SECONDS],
+  );
+  return rows.map((row) => (row.bot === null || row.bot === undefined ? null : String(row.bot)));
 }
 
 /** The current status of each of these inbox items that still exists. */
