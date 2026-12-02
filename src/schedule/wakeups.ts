@@ -2,7 +2,7 @@
 
 import type { Database } from "../db/database.js";
 
-const EVENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+export const EVENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const DELIVERY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 /** Queued wake-ups plus matching jobs one person may hold. */
 export const MAX_QUEUED = 1000;

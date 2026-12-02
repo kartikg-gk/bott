@@ -42,6 +42,7 @@ import { memoryRoutes } from "./api/memory.ts";
 import { noteRoutes } from "./api/notes.ts";
 import { resourceRoutes } from "./api/resources.ts";
 import { runRoutes } from "./api/runs.ts";
+import { watcherRoutes } from "./api/watchers.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
 import type { ApiRouter, Ctx } from "./context.ts";
 import type { Gateway } from "./gateway.ts";
@@ -109,6 +110,7 @@ export function apiRouter(): ApiRouter {
   runRoutes(router);
   botRoutes(router);
   jobRoutes(router);
+  watcherRoutes(router);
   resourceRoutes(router);
   memoryRoutes(router);
   noteRoutes(router);
