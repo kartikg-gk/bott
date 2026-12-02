@@ -370,6 +370,61 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(await texts()).toEqual(["new"]);
   });
 
+  it("runs the notes tidy-up pass under the run limits and waits for it", async () => {
+    const { store, sessions, sink } = await setup();
+    const calls: { wrapped: boolean }[] = [];
+    let finished = false;
+    const tidy = {
+      async pass(opts: { signal?: AbortSignal; wrap?: <T>(work: () => Promise<T>) => Promise<T> }) {
+        calls.push({ wrapped: opts.wrap !== undefined });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        finished = true;
+      },
+    };
+    await runRunner({
+      store,
+      sessions,
+      sink,
+      instance: "main",
+      once: true,
+      poll: POLL,
+      owner: "runner-a",
+      tidy,
+      wrap: (work) => work(),
+    });
+    expect(calls).toEqual([{ wrapped: true }]);
+    expect(finished).toBe(true);
+  });
+
+  it("looks for due tidy-ups now and then, and stops a pass when it stops", async () => {
+    const { store, sessions, sink } = await setup();
+    const seen: AbortSignal[] = [];
+    const tidy = {
+      pass: (opts: { signal?: AbortSignal }) =>
+        new Promise<void>((resolve) => {
+          seen.push(opts.signal as AbortSignal);
+          opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+        }),
+    };
+    const stop = new AbortController();
+    const done = runRunner({
+      store,
+      sessions,
+      sink,
+      instance: "main",
+      poll: POLL,
+      owner: "runner-a",
+      tidy,
+      signal: stop.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, POLL * 1000 * 4));
+    // A pass still running is not started again.
+    expect(seen).toHaveLength(1);
+    stop.abort();
+    await done;
+    expect(seen[0]?.aborted).toBe(true);
+  });
+
   it("runs no more jobs at once than its workers allow", async () => {
     const { store, addJob, prompts, sessions, sink } = await setup(["one", "two"]);
     const other = await store.createBot({ name: "Ada", role: "helper" });
