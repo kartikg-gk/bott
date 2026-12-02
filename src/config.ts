@@ -18,6 +18,7 @@ import { D1_VARIABLES } from "./db/database.ts";
 import { DEFAULT_LIMITS, type LimitsConfig } from "./limits/limits.ts";
 import { type MemoryConfig, readMemoryConfig } from "./memory/config.ts";
 import { PROXY_SECRET_VARIABLE } from "./web/app.ts";
+import { type UploadLimits, uploadLimits } from "./web/uploads.ts";
 
 /** A setting is missing, malformed or does not fit with the others. */
 export class ConfigError extends Error {
@@ -63,6 +64,8 @@ export interface Config {
   limits: LimitsConfig;
   memory: MemoryConfig;
   proxySecret: string | undefined;
+  /** How big files sent from the page may be. */
+  uploads: UploadLimits;
 }
 
 export interface Setting {
@@ -123,6 +126,14 @@ export const SETTINGS: Setting[] = [
       "Seconds a conversation keeps its session between messages; empty keeps it while the provider's prompt cache is warm",
   },
   { name: "BOTT_APPROVAL_SECONDS", about: "Seconds an approval waits", example: "300" },
+  {
+    name: "BOTT_UPLOAD_MB",
+    about: "Largest file the page may send, in MB; 4 when hosted, 10 otherwise",
+  },
+  {
+    name: "BOTT_UPLOAD_REQUEST_MB",
+    about: "Largest upload request, in MB; 4 when hosted (the host takes about 4.5), 25 otherwise",
+  },
   { name: "BOTT_WORKERS", about: "Most runs or jobs at once" },
   {
     name: "BOTT_LANGFUSE_URL",
@@ -356,5 +367,6 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
     limits,
     memory,
     proxySecret: text(env, PROXY_SECRET_VARIABLE),
+    uploads: checked("Uploads", () => uploadLimits(env, hosted)),
   };
 }

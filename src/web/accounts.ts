@@ -12,6 +12,7 @@ import type { LimitsConfig } from "../limits/limits.ts";
 import type { ProviderFactory } from "../runtime/sessions.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
 import { Gateway, type GatewayOptions } from "./gateway.ts";
+import type { UploadLimits } from "./uploads.ts";
 
 /** Inside each account's own instance, the page acts for this one person. */
 export const ACCOUNT_ACTOR = 1;
@@ -39,6 +40,8 @@ export interface AccountGatewaysOptions {
   apps?: AppsSeam;
   /** Long-term memory for each account's gateway; off when left out. */
   memory?: GatewayOptions["memory"];
+  /** How big files sent from the page may be; the defaults for where it runs when left out. */
+  uploads?: UploadLimits;
   /** Web browsers for each account's bots, on the account's own Browser Run key. */
   browsers?: { registry: BrowserRegistry; keys: BrowserKeys };
 }
@@ -89,6 +92,7 @@ export class AccountGateways {
           ...(opts.workers === undefined ? {} : { workers: opts.workers }),
           ...(opts.computers ? { computers: opts.computers } : {}),
           ...(opts.memory ? { memory: opts.memory } : {}),
+          ...(opts.uploads ? { uploads: opts.uploads } : {}),
         });
         await (opts.apps ?? NO_APPS).attach(gateway, runtime.account);
         if (opts.browsers) {

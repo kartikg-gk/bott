@@ -124,6 +124,7 @@ async function tokenServer(config: Config, db: Database, opts: StartOptions): Pr
     limits,
     ...(config.workers === undefined ? {} : { workers: config.workers }),
     memory: memory(config, env),
+    uploads: config.uploads,
   });
   const handler = createApp({
     auth: { mode: "token", token, gateway },
@@ -208,6 +209,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
       ...(opts.providers ? { fixed: opts.providers } : {}),
       apps,
       memory: memory(config, env),
+      uploads: config.uploads,
       browsers: { registry: browsers, keys: browser },
     });
     gateways = built;
