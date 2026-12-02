@@ -97,7 +97,7 @@ describe.each(backends)("%s backend", (kind) => {
     expect(sent).toEqual([]);
     const tools = provider.requests[0]?.tools.map((t) => t.name) ?? [];
     expect(tools).toContain("notify");
-    expect(JSON.stringify(provider.requests[1]?.messages)).toContain("Shown");
+    expect(JSON.stringify(provider.requests[1]?.messages)).toContain("note is on the person");
   });
 
   it("never asks the person before a note goes out", async () => {
