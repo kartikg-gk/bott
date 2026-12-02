@@ -103,6 +103,26 @@ export class AppRunner {
     const owner = toolOwner(tool, this.apps);
     const app = owner ? this.apps[owner] : undefined;
     if (!app) throw new AppError("Unknown tool");
+    return this.within(app, (ctx) => app.run(ctx, tool, args), botName, signal);
+  }
+
+  /**
+   * Gives `work` the app's requests and the account's token, as a tool would get them, for
+   * reads made outside a bot's run. A refused token is renewed once, as for the app's tools.
+   */
+  async read<T>(name: string, work: (ctx: AppContext) => Promise<T>, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const app = this.apps[name];
+    if (!app) throw new AppError("Unknown app");
+    return this.within(app, work, undefined, signal);
+  }
+
+  private async within<T>(
+    app: App,
+    work: (ctx: AppContext) => Promise<T>,
+    botName: string | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<T> {
     const { accessToken, recoverToken } = this.opts;
     let current: string | undefined;
     const base = this.fetcher;
@@ -126,12 +146,12 @@ export class AppRunner {
       },
     };
     try {
-      return await app.run(ctx, tool, args);
+      return await work(ctx);
     } catch (error) {
       const refused = error instanceof HttpError && error.status === 401;
       if (!refused || !app.retryOnRefusal || !recoverToken || current === undefined) throw error;
       current = await recoverToken(app.name, current);
-      return app.run(ctx, tool, args);
+      return work(ctx);
     }
   }
 }
