@@ -10,6 +10,7 @@ import type { ModelProvider } from "../agent/providers/types.ts";
 import { recap } from "../agent/recap.ts";
 import {
   AgentSession,
+  type HostTool,
   type HostToolCall,
   type Outcome,
   type SessionEvent,
@@ -20,7 +21,7 @@ import { loadSkills, type Skill } from "../agent/skills.ts";
 import { fileTools } from "../agent/tools/files.ts";
 import { shellTool } from "../agent/tools/shell.ts";
 import type { Workspace } from "../agent/tools/workspace.ts";
-import { errorOutput, type ToolSpec } from "../agent/tools.ts";
+import { errorOutput, type ToolOutput, type ToolSpec } from "../agent/tools.ts";
 import { type TranscriptEntry, textOf } from "../agent/transcript.ts";
 import { type BotApps, LOAD_PLUGIN } from "../apps/access.ts";
 import { type Bot, botRoot, MEMORY_FILES, systemAddition, workspaceDir } from "../bots/bots.ts";
@@ -556,6 +557,63 @@ export class SessionManager {
       }
       release?.();
       await releaseBot();
+    }
+  }
+
+  /**
+   * Runs work on a new session of the bot that has only `hostTools`: no files, shell, apps,
+   * browser, skills or saved transcript, and nobody to approve anything. It uses the bot's
+   * provider and the server's model, holds the bot like any other run (throwing `BotBusy` when it
+   * works elsewhere), and leaves no chat lines. `work` gets `ask`, which sends one prompt and
+   * waits for its answer, so a job can follow up on what the model did.
+   */
+  async confined<T>(
+    bot: Bot,
+    opts: {
+      system: string;
+      hostTools: HostTool[];
+      answer: (call: HostToolCall, signal: AbortSignal) => Promise<ToolOutput>;
+      signal?: AbortSignal | undefined;
+    },
+    work: (ask: (text: string) => Promise<Answer>) => Promise<T>,
+  ): Promise<T> {
+    const release = await this.holdBot(bot.id, false);
+    let live: Live | undefined;
+    const stop = () => void live?.session.request("abort").catch(() => {});
+    opts.signal?.addEventListener("abort", stop, { once: true });
+    try {
+      const provider = this.providers(bot, await profile(this.store, bot.id));
+      const session = await AgentSession.open({
+        id: randomUUID(),
+        providers: { [provider.id]: provider },
+        provider: provider.id,
+        model: this.config.model,
+        system: opts.system,
+        tools: [],
+        hostTools: opts.hostTools,
+        answerHostTool: opts.answer,
+        policy: "auto",
+        store: memorySessionStore(),
+        clock: () => this.now(),
+        unattended: true,
+        thinking: this.config.thinking,
+      });
+      live = new Live(session, bot.id, "", null, this.now());
+      live.busy = true;
+      this.delegations.add(live);
+      const current = live;
+      return await work(async (text) => {
+        if (opts.signal?.aborted) return { text: "", outcome: "cancelled" };
+        return this.run(current, text);
+      });
+    } finally {
+      opts.signal?.removeEventListener("abort", stop);
+      if (live) {
+        live.busy = false;
+        live.listener = undefined;
+        this.delegations.delete(live);
+      }
+      await release();
     }
   }
 

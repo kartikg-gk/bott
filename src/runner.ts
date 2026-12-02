@@ -22,6 +22,8 @@ const RUNNER_SECONDS = 60;
 const POLL_SECONDS = 2;
 /** How often old records are dropped, in seconds. */
 const TIDY_SECONDS = 3600;
+/** How often the runner looks for notes tidy-ups that are due, in seconds. */
+const NOTES_SECONDS = 300;
 
 const REFUSED = "Another runner holds this instance; stop it or wait for its hold to run out";
 const TAKEN_OVER = "Another runner took this instance over after this one's hold ran out";
@@ -53,6 +55,16 @@ export interface RunnerOptions {
   wrap?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Days kept of finished message text, chat history and run records; kept forever when unset. */
   retentionDays?: number;
+  /** The bots' nightly notes tidy-up; looked at every few minutes, one pass at a time. */
+  tidy?: TidyPass;
+}
+
+/** Runs the notes tidy-ups that are due; stopping `signal` ends the pass early. */
+export interface TidyPass {
+  pass(opts: {
+    signal?: AbortSignal;
+    wrap?: <T>(work: () => Promise<T>) => Promise<T>;
+  }): Promise<void>;
 }
 
 /** Why a run was stopped before it ended by itself. */
@@ -91,7 +103,10 @@ export async function runRunner(opts: RunnerOptions): Promise<void> {
 }
 
 /** One instance a runner can cover: its store, sessions and where answers go. */
-export type RunnerTarget = Pick<RunnerOptions, "store" | "sessions" | "sink" | "instance" | "wrap">;
+export type RunnerTarget = Pick<
+  RunnerOptions,
+  "store" | "sessions" | "sink" | "instance" | "wrap" | "tidy"
+>;
 
 export interface RunnersOptions
   extends Pick<RunnerOptions, "once" | "poll" | "ttl" | "workers" | "retentionDays" | "graceMs"> {
@@ -209,6 +224,10 @@ class Runner {
   private lost = false;
   /** When old records were last dropped, by the store clock. */
   private tidied = Number.NEGATIVE_INFINITY;
+  /** When due notes tidy-ups were last looked for, by the store clock. */
+  private notesLooked = Number.NEGATIVE_INFINITY;
+  /** The notes tidy-up pass in progress, if any. */
+  private notes: { controller: AbortController; done: Promise<void> } | undefined;
 
   constructor(private readonly opts: RunnerOptions) {
     this.store = opts.store;
@@ -241,6 +260,7 @@ class Runner {
   async tick(): Promise<void> {
     await this.watch();
     await this.tidy();
+    this.tidyNotes();
     const room = (this.opts.workers ?? Number.POSITIVE_INFINITY) - this.active.size;
     if (room <= 0) return;
     const now = this.store.ctx.clock();
@@ -277,11 +297,35 @@ class Runner {
     }
   }
 
+  /**
+   * Starts a pass over the bots' due notes tidy-ups, unless one is running or the last look was
+   * recent. The pass runs beside the jobs; it holds each bot as any run does.
+   */
+  private tidyNotes(): void {
+    const tidy = this.opts.tidy;
+    const now = this.store.ctx.clock();
+    if (!tidy || this.notes || now - this.notesLooked < NOTES_SECONDS) return;
+    this.notesLooked = now;
+    const controller = new AbortController();
+    const wrap = this.opts.wrap;
+    const entry = {
+      controller,
+      done: tidy
+        .pass({ signal: controller.signal, ...(wrap ? { wrap } : {}) })
+        .catch((error: unknown) => console.warn("The notes tidy-up stopped early:", error))
+        .finally(() => {
+          if (this.notes === entry) this.notes = undefined;
+        }),
+    };
+    this.notes = entry;
+  }
+
   /** Waits for every running job, still renewing the holds and watching for cancellations. */
   async drain(): Promise<void> {
-    while (this.active.size > 0) {
-      await Promise.race([this.settled(), this.pause()]);
-      if (this.active.size > 0) await this.watch();
+    while (this.active.size > 0 || this.notes) {
+      const notes = this.notes?.done ?? Promise.resolve();
+      await Promise.race([Promise.all([this.settled(), notes]), this.pause()]);
+      if (this.active.size > 0 || this.notes) await this.watch();
     }
   }
 
@@ -320,7 +364,10 @@ class Runner {
       if (this.active.size > 0) await this.watch().catch(() => {});
     }
     for (const running of this.active.values()) this.halt(running, "interrupted");
+    const notes = this.notes;
+    notes?.controller.abort();
     await this.settled();
+    await notes?.done;
     if (this.lost) return;
     await this.store.releaseScheduler(this.owner).catch(() => {});
     await this.lease.release().catch(() => {});
