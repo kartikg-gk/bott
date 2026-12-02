@@ -44,6 +44,7 @@ import type { Store } from "../store/store.ts";
 import { observeEvent } from "../tracing.ts";
 import { SetupError } from "./errors.ts";
 import { answerOwnCall, OWN_TOOL_NAMES, ownTools } from "./ownTools.ts";
+import { MAX_NOTICE_TEXT, NOTIFY, NoticeLimit, notifyInput, notifyTool } from "./runTools.ts";
 import { type Agents, answerTeamCall, jobTools, teamTools } from "./team.ts";
 
 export interface RuntimeConfig {
@@ -220,6 +221,8 @@ export class SessionManager {
   browser: BotBrowser | undefined;
   /** The run each working bot's browser belongs to, by bot. */
   private readonly browserRuns = new Map<string, string>();
+  /** How many progress notes each run has posted. */
+  private readonly notices = new NoticeLimit();
 
   constructor(
     private readonly config: RuntimeConfig,
@@ -699,6 +702,7 @@ export class SessionManager {
   private async endBrowsing(owned: { bot: string; run: string } | undefined): Promise<void> {
     if (!owned) return;
     if (this.browserRuns.get(owned.bot) === owned.run) this.browserRuns.delete(owned.bot);
+    this.notices.end(owned.run);
     await this.browser?.end(owned.run).catch(() => {});
   }
 
@@ -949,10 +953,12 @@ export class SessionManager {
     // App tools are run here on the server; a bot starts with only the loader and app names.
     const apps = built.apps.length > 0 ? this.apps : undefined;
     let session: AgentSession | undefined;
+    let made: Live | undefined;
     const team = {
       hostTools: [
         ...(bot.chief ? [...teamTools(), ...jobTools()] : jobTools()),
         ...ownTools(),
+        notifyTool(),
         ...(apps ? [apps.loader(built.apps)] : []),
         ...(this.browser && built.browser !== "none" ? browserTools(built.browser === "all") : []),
       ],
@@ -963,6 +969,7 @@ export class SessionManager {
           return loaded.output;
         }
         if (apps?.owns(call.name)) return apps.call(bot, call.name, call.input, signal);
+        if (call.name === NOTIFY) return this.notice(bot, call.input, made);
         if (this.browser?.owns(call.name)) {
           const run = this.browserRuns.get(bot.id);
           if (built.browser === "none" || run === undefined) return errorOutput("Unknown tool");
@@ -1017,7 +1024,7 @@ export class SessionManager {
       thinking: opts.route.thinking ?? this.config.thinking,
       cacheKey: opts.cacheKey,
     });
-    return new Live(
+    made = new Live(
       session,
       bot.id,
       built.signature,
@@ -1026,6 +1033,31 @@ export class SessionManager {
       provider.id,
       opts.model,
     );
+    return made;
+  }
+
+  /** Posts a bot's progress note to its run and, when the account linked one, to Telegram. */
+  private async notice(bot: Bot, input: unknown, live: Live | undefined): Promise<ToolOutput> {
+    const parsed = notifyInput.safeParse(input);
+    if (!parsed.success) {
+      return errorOutput(`A note needs 1 to ${MAX_NOTICE_TEXT} characters of text.`);
+    }
+    const refused = this.notices.take(this.browserRuns.get(bot.id) ?? bot.id, this.now());
+    if (refused) return errorOutput(refused);
+    const { text } = parsed.data;
+    live?.listener?.({ type: "notice", text });
+    let said = "What the person sees.";
+    const runner = this.apps?.runner;
+    const send = runner?.services.telegramSend;
+    if (runner && send && (await runner.configured("telegram").catch(() => false))) {
+      try {
+        await send(`${bot.name.slice(0, 100)}: ${text}`);
+        said += " Also sent to their Telegram chat.";
+      } catch {
+        said += " Their Telegram chat could not be reached, so it is only on the page.";
+      }
+    }
+    return { content: [{ type: "text", text: said }] };
   }
 
   private storeFor(sessionFile: string | null): SessionStore {

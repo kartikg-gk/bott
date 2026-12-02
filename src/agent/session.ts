@@ -65,6 +65,8 @@ export type SessionEvent =
       arguments: unknown;
       call: HostToolCall;
     }
+  /** A progress note the bot posted for the person while it works. */
+  | { type: "notice"; text: string }
   | { type: "compaction_start"; reason: "manual" | "threshold" }
   | { type: "compaction_end"; reason: "manual" | "threshold"; summary?: string; error?: string }
   /** A steer message sent with a key went into the conversation, ahead of the next model request. */

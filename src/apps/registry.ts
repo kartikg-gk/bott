@@ -72,7 +72,8 @@ export class AppRunner {
   readonly accounts: boolean;
   private readonly fetcher: Fetch;
   private readonly env: Env;
-  private readonly services: AppServices;
+  /** What the apps may use beyond the network, such as sending to the linked Telegram chat. */
+  readonly services: AppServices;
 
   constructor(private readonly opts: RunnerOptions = {}) {
     this.apps = opts.apps ?? APPS;
