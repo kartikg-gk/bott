@@ -249,6 +249,12 @@ class Runner {
     for (const bot of await this.store.bots({ temporary: true })) {
       if (this.opts.sessions.isBusy(bot.id)) busy.add(bot.id);
     }
+    // A person's message to a bot goes before the bot's scheduled and event work.
+    const asked = await this.store.botsPeopleWaitOn();
+    if (asked.length > 0) {
+      const chief = (await this.store.chief()).id;
+      for (const bot of asked) busy.add(bot ?? chief);
+    }
     const due = await this.store.claimDue(now, {
       owner: this.owner,
       next: nextRun,
@@ -385,6 +391,7 @@ class Runner {
             readOnly: false,
             signal: running.controller.signal,
             unattended: true,
+            scheduled: true,
           }),
         );
       const result = await (this.opts.wrap ? this.opts.wrap(work) : work());

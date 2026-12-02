@@ -265,6 +265,23 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     ]);
   });
 
+  it("a person's message starts before a report that waited longer for the same bot", async () => {
+    const provider = gated([reply("for the person"), reply("for the report")]);
+    const { store, sink, dispatcher, status } = await setup(provider);
+    const done = await report(store, 7, "the task is done");
+    const asked = await store.admitWeb(WEB_CHAT, 7, "quick question");
+
+    expect(await dispatcher.tick()).toBe(1);
+    await dispatcher.idle();
+    expect(said(provider.requests[0])).toEqual(["quick question"]);
+    expect(await status(asked.id)).toBe("completed");
+    expect(await status(done)).toBe("prompt");
+
+    expect(await dispatcher.tick()).toBe(1);
+    await dispatcher.idle();
+    expect(sink.texts()).toEqual(["for the person", "for the report"]);
+  });
+
   it("a message the run could not take any more runs next by itself", async () => {
     const gate = new Gate();
     const failing: StreamEvent[] = [

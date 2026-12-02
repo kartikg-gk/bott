@@ -350,6 +350,8 @@ export class Dispatcher {
       const route = await this.store.conversation(item.chat, item.user, item.thread);
       waiting.push({ item, route });
     }
+    // People's messages go first; reports keep their order behind them.
+    waiting.sort((a, b) => Number(fromPerson(b.item)) - Number(fromPerson(a.item)));
     for (const [index, { item, route }] of waiting.entries()) {
       const bot = route.bot ?? chief;
       const active = this.active.get(route.id);
