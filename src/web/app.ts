@@ -39,6 +39,7 @@ import { browserKeyRoutes, browserViewRoutes } from "./api/browser.ts";
 import { chatRoutes } from "./api/chat.ts";
 import { jobRoutes } from "./api/jobs.ts";
 import { memoryRoutes } from "./api/memory.ts";
+import { noteRoutes } from "./api/notes.ts";
 import { resourceRoutes } from "./api/resources.ts";
 import { runRoutes } from "./api/runs.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
@@ -110,6 +111,7 @@ export function apiRouter(): ApiRouter {
   jobRoutes(router);
   resourceRoutes(router);
   memoryRoutes(router);
+  noteRoutes(router);
   browserViewRoutes(router);
   return router;
 }
