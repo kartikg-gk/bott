@@ -21,9 +21,10 @@ import { githubBackupFor, inTurn } from "./runtime/nightly.ts";
 import type { ProviderFactory } from "./runtime/sessions.ts";
 import { NightlyTidy } from "./runtime/tidy.ts";
 import { type Listening, serveNode } from "./server.ts";
-import { startServer } from "./startup.ts";
+import { type Server, startServer } from "./startup.ts";
 import { Store } from "./store/store.ts";
 import { watchFor } from "./watch/poller.ts";
+import { lockedHandler } from "./web/locked.ts";
 
 export interface Io {
   env: Env;
@@ -136,10 +137,16 @@ const STOPPING = () =>
 
 async function run(io: Io, config: Config, args: string[]): Promise<number> {
   parseArgs({ args, options: {} });
-  const server = await startServer(config, {
-    env: io.env,
-    ...(io.providers ? { providers: io.providers } : {}),
-  });
+  let server: Server;
+  try {
+    server = await startServer(config, {
+      env: io.env,
+      ...(io.providers ? { providers: io.providers } : {}),
+    });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return await serveLocked(io, config, error);
+  }
   let listening: Listening | undefined;
   let graceMs = 0;
   let closing = false;
@@ -165,6 +172,23 @@ async function run(io: Io, config: Config, args: string[]): Promise<number> {
   }
   io.out("Stopped");
   return 0;
+}
+
+/**
+ * Serves the "not set up yet" page while a setting is missing, so a visitor sees why rather
+ * than nothing at all; the terminal says which setting it is.
+ */
+async function serveLocked(io: Io, config: Config, error: ConfigError): Promise<number> {
+  io.out(error.message);
+  const listening = await serveNode(lockedHandler(), { host: config.host, port: config.port });
+  io.out(`Serving a "not set up yet" page on port ${listening.port} until that is fixed`);
+  try {
+    await stopped(io.signal);
+  } finally {
+    listening.stop();
+    await listening.close();
+  }
+  return 1;
 }
 
 /** Runs work as one operation under the limits, so it gets one run's budget. */
