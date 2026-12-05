@@ -166,6 +166,45 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     );
   });
 
+  it("keeps a GitHub App's eight-hour tokens renewed, each renewal with a new refresh token", async () => {
+    let issued = 0;
+    let dead = false;
+    const { connections, caller, credentials, fetcher, advance } = await setup({
+      // A GitHub App answers with expiring tokens and no scope; a dead refresh token still
+      // comes back with status 200 and an error field.
+      [GITHUB_TOKEN]: () => {
+        if (dead) return json({ error: "bad_refresh_token" });
+        issued += 1;
+        return json({
+          access_token: `ghu_${issued}`,
+          expires_in: 28_800,
+          refresh_token: `ghr_${issued}`,
+          refresh_token_expires_in: 15_897_600,
+          token_type: "bearer",
+          scope: "",
+        });
+      },
+    });
+    const q = queryOf((await connections.connect(caller, "github")).url);
+    await connections.callback(caller, "github", { state: q.state, code: "c" });
+    expect(await connections.token("acct", "github")).toBe("ghu_1");
+
+    advance(28_790);
+    expect(await connections.token("acct", "github")).toBe("ghu_2");
+    const renewal = fetcher.seen.at(-1);
+    expect(renewal?.form.get("grant_type")).toBe("refresh_token");
+    expect(renewal?.form.get("refresh_token")).toBe("ghr_1");
+    expect(renewal?.form.get("client_secret")).toBe("gh-secret");
+    const saved = JSON.parse((await credentials.get("acct", "app", "github")) as string);
+    expect(saved).toMatchObject({ access: "ghu_2", refresh: "ghr_2" });
+
+    dead = true;
+    advance(28_800);
+    await expect(connections.token("acct", "github")).rejects.toThrow(
+      "github needs to be connected again",
+    );
+  });
+
   it("keeps a connection another process renewed at the same moment", async () => {
     let current = "1//r0";
     let issued = 0;

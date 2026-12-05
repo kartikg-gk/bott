@@ -178,10 +178,23 @@ export const SETTINGS: Setting[] = [
   { name: "QDRANT_API_KEY", about: "Qdrant key, when the server needs one" },
   { name: "BOTT_EMBEDDING_MODEL", about: "Embedding model for memory" },
   ...D1_VARIABLES.map((name) => ({ name, about: "Cloudflare D1; all three switch storage to D1" })),
-  ...OAUTH_APPS.flatMap((app) => [
-    { name: `BOTT_${app.toUpperCase()}_CLIENT_ID`, about: `OAuth client for the ${app} app` },
-    { name: `BOTT_${app.toUpperCase()}_CLIENT_SECRET`, about: `OAuth secret for the ${app} app` },
-  ]),
+  ...OAUTH_APPS.flatMap((app) =>
+    app === "github"
+      ? [
+          {
+            name: "BOTT_GITHUB_CLIENT_ID",
+            about: "GitHub App client ID; Contents, Issues, Pull requests: read and write",
+          },
+          { name: "BOTT_GITHUB_CLIENT_SECRET", about: "GitHub App client secret" },
+        ]
+      : [
+          { name: `BOTT_${app.toUpperCase()}_CLIENT_ID`, about: `OAuth client for the ${app} app` },
+          {
+            name: `BOTT_${app.toUpperCase()}_CLIENT_SECRET`,
+            about: `OAuth secret for the ${app} app`,
+          },
+        ],
+  ),
   { name: "BOTT_GITHUB_TOKEN", about: "GitHub token for the github app without OAuth" },
   {
     name: "BOTT_GMAIL_REFRESH_TOKEN",
