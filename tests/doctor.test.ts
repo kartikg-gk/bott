@@ -237,7 +237,11 @@ describe("bott doctor", () => {
   it("checks the Daytona key and where the network setting applies", async () => {
     const daytona = await check({ ...tokenReady(), BOTT_EXECUTOR: "daytona" });
     expect(daytona.fixes).toEqual([expect.stringMatching(/DAYTONA_API_KEY/)]);
-    const local = await check({ ...tokenReady(), BOTT_SANDBOX_NETWORK: "closed" });
+    const local = await check({
+      ...tokenReady(),
+      BOTT_EXECUTOR: "local",
+      BOTT_SANDBOX_NETWORK: "closed",
+    });
     expect(local.code).toBe(0);
     expect(local.notes).toContainEqual(expect.stringMatching(/BOTT_SANDBOX_NETWORK has no effect/));
   });
