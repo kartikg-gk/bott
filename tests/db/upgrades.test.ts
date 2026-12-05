@@ -453,7 +453,9 @@ describe("upgrading a SQLite file from an older schema", () => {
         rmSync(path, { force: true });
       }
     },
-    120_000,
+    // Every request is cut once, so a gateway-1 upgrade runs a few hundred times: about a
+    // minute here, and several on a busy runner.
+    600_000,
   );
 
   it("refuses a hosted database a later build set up", async () => {
