@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { parseArgs, parseEnv } from "node:util";
 import { TOKEN_VARIABLE } from "./accounts/localToken.ts";
 import { MASTER_KEY_VARIABLE } from "./accounts/sealing.ts";
-import { ExtraError, skills, task } from "./cliExtra.ts";
+import { bots, ExtraError, jobs, skills, task } from "./cliExtra.ts";
 import { type Config, ConfigError, type Env, readConfig } from "./config.ts";
 import { createDatabase, D1_VARIABLES, type Database } from "./db/database.ts";
 import { checkDatabase, ImportError, importAccounts, importLocal } from "./db/transfer.ts";
@@ -57,6 +57,8 @@ const USAGE = [
   "  doctor               Check the settings and the database without changing them",
   "  task TEXT [--bot NAME] [--deadline S] [--json]  Run one task with a bot; - reads it piped in",
   "  skills [list|add FOLDER|remove NAME] [--bot NAME]  Look after shared or one bot's skills",
+  '  bots [list|add NAME --role "..."] [--json]  List the bots or add one',
+  "  jobs [list [--all]|cancel ID] [--json]  List scheduled jobs or cancel one",
   "  db check             Show the database backend, that it answers, and its schema",
   "  db import [--from PATH]  Copy a local SQLite instance into D1",
   "  db import --accounts     Copy every local account, its sealed keys and its bots into D1",
@@ -327,6 +329,8 @@ const COMMANDS: Record<string, Command> = {
   db,
   task,
   skills,
+  bots,
+  jobs,
 };
 
 /** Runs one command and returns the exit code: 0 done, 1 failed, 2 not understood. */

@@ -1,6 +1,7 @@
 /**
- * Two `bott` commands for the person running the server: `task`, which runs one task with a bot
- * and prints its answer, and `skills`, which looks after the shared and per-bot skill folders.
+ * `bott` commands for the person running the server: `task`, which runs one task with a bot and
+ * prints its answer; `skills`, which looks after the shared and per-bot skill folders; and
+ * `bots` and `jobs`, which list and add bots and list and cancel scheduled jobs.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -192,4 +193,103 @@ export async function skills(io: ExtraIo, config: Config, args: string[]): Promi
   } finally {
     await db.close();
   }
+}
+
+/** Opens this machine's store for a command that looks after bots or jobs from the terminal. */
+async function localStore<T>(
+  io: ExtraIo,
+  config: Config,
+  what: string,
+  work: (store: Store) => Promise<T>,
+): Promise<T> {
+  if (config.auth !== "token") {
+    throw new ExtraError(`${what} works on a server signed in with a token; use the page instead`);
+  }
+  const db = createDatabase(config, io.env);
+  try {
+    return await work(await Store.open(db, config.instance));
+  } finally {
+    await db.close();
+  }
+}
+
+export async function bots(io: ExtraIo, config: Config, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { role: { type: "string" }, json: { type: "boolean" } },
+  });
+  const [action = "list", name, ...extra] = positionals;
+  if (!["list", "add"].includes(action) || extra.length > 0) {
+    throw new ExtraError('Use bots [list|add NAME --role "what it is for"] [--json]');
+  }
+  return await localStore(io, config, "bots", async (store) => {
+    if (action === "add") {
+      if (!name || !values.role?.trim()) {
+        throw new ExtraError('bots add needs a name and --role "what it is for"');
+      }
+      let bot: Bot;
+      try {
+        bot = await store.createBot({ name, role: values.role });
+      } catch {
+        throw new ExtraError(`Another bot is already called ${name}`);
+      }
+      io.out(values.json ? JSON.stringify({ id: bot.id, name: bot.name }) : `Added ${bot.name}`);
+      return 0;
+    }
+    const kept = (await store.bots()).filter((bot) => !bot.temporary);
+    if (values.json) {
+      io.out(JSON.stringify(kept.map(({ id, name, role, chief }) => ({ id, name, role, chief }))));
+    } else {
+      for (const bot of kept) io.out(`${bot.name}${bot.chief ? " (chief)" : ""}: ${bot.role}`);
+    }
+    return 0;
+  });
+}
+
+export async function jobs(io: ExtraIo, config: Config, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { all: { type: "boolean" }, json: { type: "boolean" } },
+  });
+  const [action = "list", id, ...extra] = positionals;
+  if (!["list", "cancel"].includes(action) || extra.length > 0) {
+    throw new ExtraError("Use jobs [list [--all]|cancel ID] [--json]");
+  }
+  return await localStore(io, config, "jobs", async (store) => {
+    if (action === "cancel") {
+      const number = Number(id);
+      if (!Number.isSafeInteger(number) || number <= 0) {
+        throw new ExtraError("jobs cancel needs the job's number, as jobs list shows it");
+      }
+      if (!(await store.cancelJob(number, config.actor))) {
+        throw new ExtraError(`Job ${number} is not one that can be cancelled`);
+      }
+      io.out(`Cancelled job ${number}`);
+      return 0;
+    }
+    const listed = await store.jobs({ actor: config.actor, history: values.all === true });
+    if (values.json) {
+      io.out(
+        JSON.stringify(
+          listed.map((job) => ({
+            id: job.id,
+            bot: job.bot,
+            task: job.task,
+            spec: job.spec,
+            status: job.status,
+            nextRun: job.nextRun,
+          })),
+        ),
+      );
+    } else {
+      for (const job of listed) {
+        const next = job.nextRun ? new Date(job.nextRun * 1000).toISOString() : "not scheduled";
+        io.out(`${job.id}  ${job.status}  ${job.spec}  next ${next}  ${job.task.slice(0, 60)}`);
+      }
+      if (listed.length === 0) io.out("No jobs");
+    }
+    return 0;
+  });
 }
