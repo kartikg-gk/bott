@@ -178,7 +178,7 @@ describe("bott doctor", () => {
     expect(run.fixes).toEqual([
       expect.stringMatching(/BOTT_ORIGIN/),
       expect.stringMatching(/BOTT_GOOGLE_CLIENT_SECRET/),
-      expect.stringMatching(/BOTT_ALLOWED_EMAILS or BOTT_ALLOWED_DOMAINS/),
+      expect.stringMatching(/BOTT_OWNER_EMAIL, BOTT_ALLOWED_EMAILS or BOTT_ALLOWED_DOMAINS/),
     ]);
   });
 

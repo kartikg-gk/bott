@@ -29,6 +29,21 @@ describe("reading the settings from the environment", () => {
     expect(config.memory.enabled).toBe(false);
   });
 
+  it("always lets the owner sign in, alone or with others", () => {
+    const alone = readConfig({ BOTT_OWNER_EMAIL: "Owner@Example.test" });
+    expect(alone.ownerEmail).toBe("owner@example.test");
+    expect(alone.allowedEmails).toEqual(["owner@example.test"]);
+    const shared = readConfig({
+      BOTT_OWNER_EMAIL: "owner@example.test",
+      BOTT_ALLOWED_EMAILS: "a@example.test, owner@example.test",
+    });
+    expect(shared.allowedEmails).toEqual(["owner@example.test", "a@example.test"]);
+    expect(readConfig({}).ownerEmail).toBeNull();
+    expect(() => readConfig({ BOTT_OWNER_EMAIL: "a@x.test,b@x.test" })).toThrow(
+      "BOTT_OWNER_EMAIL must be one email address",
+    );
+  });
+
   it("keeps one instance for one state folder and another for the next", () => {
     const first = readConfig({ BOTT_STATE_DIR: "/srv/a" }, { home: HOME });
     expect(readConfig({ BOTT_STATE_DIR: "/srv/a" }, { home: HOME }).instance).toBe(first.instance);

@@ -44,6 +44,9 @@ export interface Config {
   auth: "token" | "google";
   /** The public origin of the page, for Google sign-in and app connections. */
   origin: string | null;
+  /** The address that runs this server; it may always sign in. */
+  ownerEmail: string | null;
+  /** Addresses that may sign in, the owner's included. */
   allowedEmails: string[];
   allowedDomains: string[];
   /** The model provider used in token mode; signed-in accounts choose their own. */
@@ -110,6 +113,7 @@ export const SETTINGS: Setting[] = [
   { name: "BOTT_ORIGIN", about: "Public origin of the page, such as https://bott.example.com" },
   { name: CLIENT_ID_VARIABLE, about: "Google OAuth client for sign-in" },
   { name: CLIENT_SECRET_VARIABLE, about: "Google OAuth client secret for sign-in" },
+  { name: "BOTT_OWNER_EMAIL", about: "The owner's Google address; it may always sign in" },
   { name: "BOTT_ALLOWED_EMAILS", about: "Comma-separated addresses that may sign in" },
   { name: "BOTT_ALLOWED_DOMAINS", about: "Comma-separated Workspace domains that may sign in" },
   { name: PROXY_SECRET_VARIABLE, about: "Secret a trusted proxy sends in X-Bott-Proxy" },
@@ -368,6 +372,12 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
     ),
   );
 
+  const owner = text(env, "BOTT_OWNER_EMAIL")?.toLowerCase() ?? null;
+  if (owner !== null && !/^[^\s@,]+@[^\s@,]+$/.test(owner)) {
+    throw new ConfigError("BOTT_OWNER_EMAIL must be one email address");
+  }
+  const allowed = list(env, "BOTT_ALLOWED_EMAILS");
+
   return {
     hosted,
     host: text(env, "BOTT_HOST") ?? "127.0.0.1",
@@ -379,7 +389,8 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
     actor: whole(env, "BOTT_ACTOR", 1, Number.MAX_SAFE_INTEGER) ?? 1,
     auth,
     origin,
-    allowedEmails: list(env, "BOTT_ALLOWED_EMAILS"),
+    ownerEmail: owner,
+    allowedEmails: owner ? [...new Set([owner, ...allowed])] : allowed,
     allowedDomains: list(env, "BOTT_ALLOWED_DOMAINS"),
     provider,
     model: text(env, "BOTT_MODEL") ?? "",
