@@ -191,7 +191,7 @@ export async function doctor(io: DoctorIo): Promise<number> {
     if (config.allowedEmails.length + config.allowedDomains.length > 0) {
       ok("Someone is allowed to sign in");
     } else {
-      fix("Set BOTT_ALLOWED_EMAILS or BOTT_ALLOWED_DOMAINS");
+      fix("Set BOTT_OWNER_EMAIL, BOTT_ALLOWED_EMAILS or BOTT_ALLOWED_DOMAINS");
     }
     note("Each account chooses its own model and key on the page");
   }
