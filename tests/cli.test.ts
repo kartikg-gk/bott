@@ -286,6 +286,68 @@ describe("the command line", () => {
     expect(await main(["skills", "list", "--bot", "Nobody"], io(env).io)).toBe(1);
   });
 
+  it("lists and adds bots from the terminal", async () => {
+    const env = { BOTT_STATE_DIR: folder(), BOTT_WEB_TOKEN: TOKEN };
+    expect(await main(["init"], io(env).io)).toBe(0);
+    const added = io(env);
+    expect(await main(["bots", "add", "Scout", "--role", "Finds things"], added.io)).toBe(0);
+    expect(added.text()).toBe("Added Scout");
+    const listed = io(env);
+    expect(await main(["bots", "--json"], listed.io)).toBe(0);
+    const found = JSON.parse(listed.text()) as { name: string; chief: boolean; role: string }[];
+    expect(found.filter((bot) => bot.chief)).toHaveLength(1);
+    expect(found).toContainEqual(expect.objectContaining({ name: "Scout", role: "Finds things" }));
+    const twice = io(env);
+    expect(await main(["bots", "add", "Scout", "--role", "Again"], twice.io)).toBe(1);
+    expect(twice.text()).toBe("Another bot is already called Scout");
+    expect(await main(["bots", "add", "Nameless"], io(env).io)).toBe(1);
+    expect(await main(["bots", "remove", "Scout"], io(env).io)).toBe(1);
+  });
+
+  it("lists scheduled jobs and cancels one from the terminal", async () => {
+    const state = folder();
+    const env = { BOTT_STATE_DIR: state, BOTT_WEB_TOKEN: TOKEN };
+    expect(await main(["init"], io(env).io)).toBe(0);
+    const empty = io(env);
+    expect(await main(["jobs"], empty.io)).toBe(0);
+    expect(empty.text()).toBe("No jobs");
+    const db = new SqliteDatabase(join(state, "gateway.sqlite3"));
+    const store = await Store.open(db, readConfig(env).instance);
+    const route = await store.conversation(WEB_CHAT, 1);
+    const id = await store.addJob({
+      chat: route.chat,
+      user: route.user,
+      actor: 1,
+      thread: route.thread,
+      bot: (await store.chief()).id,
+      task: "say hello",
+      spec: "every:3600",
+      first: 1,
+    });
+    await db.close();
+    const listed = io(env);
+    expect(await main(["jobs", "--json"], listed.io)).toBe(0);
+    expect(JSON.parse(listed.text())).toEqual([
+      expect.objectContaining({ id: id, task: "say hello", status: "active" }),
+    ]);
+    expect(await main(["jobs", "cancel", String(id)], io(env).io)).toBe(0);
+    expect(await main(["jobs", "cancel", String(id)], io(env).io)).toBe(1);
+    expect(await main(["jobs", "cancel", "abc"], io(env).io)).toBe(1);
+    const after = io(env);
+    expect(await main(["jobs"], after.io)).toBe(0);
+    expect(after.text()).toBe("No jobs");
+    const all = io(env);
+    expect(await main(["jobs", "--all", "--json"], all.io)).toBe(0);
+    expect(JSON.parse(all.text())).toEqual([expect.objectContaining({ status: "cancelled" })]);
+  });
+
+  it("keeps bots and jobs commands to a server signed in with a token", async () => {
+    const env = { BOTT_STATE_DIR: folder(), BOTT_AUTH: "google" };
+    const refused = io(env);
+    expect(await main(["bots"], refused.io)).toBe(1);
+    expect(refused.text()).toMatch(/use the page instead/);
+  });
+
   it("checks the database without making one", async () => {
     const state = folder();
     const missing = io({ BOTT_STATE_DIR: state });
