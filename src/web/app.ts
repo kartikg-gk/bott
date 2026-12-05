@@ -21,6 +21,8 @@
  * - /api/account/browser and /api/runs/:run/browser, see api/browser.ts
  * - /api/bots/:bot/secrets, see api/secrets.ts
  * - /api/bots/:bot/backup, see api/backup.ts
+ * - GET  /api/setup               -> { ready, checks: [{ level: "ok" | "fix" | "note", text }] },
+ *                                    what `bott doctor` finds, looked at most once a minute
  *
  * Either mode, with no sign-in:
  * - GET  /health                  -> { status: "ok", database: "answers", schema: string | null }
@@ -36,6 +38,7 @@ import { bearerAllowed } from "../accounts/localToken.ts";
 import type { AccountModels } from "../accounts/models.ts";
 import type { Account } from "../accounts/store.ts";
 import type { BrowserKeys } from "../browser/keys.ts";
+import type { SetupStatus } from "../setupStatus.ts";
 import { backupRoutes } from "./api/backup.ts";
 import { botRoutes } from "./api/bots.ts";
 import { browserKeyRoutes, browserViewRoutes } from "./api/browser.ts";
@@ -106,6 +109,8 @@ export interface AppOptions {
   health?: HealthProbe;
   /** How long /health waits for the probe, in milliseconds. */
   healthWaitMs?: number;
+  /** The server's setup checks, served at /api/setup to anyone signed in. */
+  setup?: () => Promise<SetupStatus>;
 }
 
 /** Every API route, for whichever gateway a request is resolved to. */
@@ -163,6 +168,8 @@ export function createApp(opts: AppOptions): (request: Request) => Promise<Respo
   if (auth.mode === "google") accountRoutes(router, auth.models);
   if (auth.mode === "google" && auth.browser) browserKeyRoutes(router, auth.browser);
   (opts.apps ?? NO_APPS).routes(router);
+  const setupChecks = opts.setup;
+  if (setupChecks) router.add("GET", "/api/setup", async () => fresh(await setupChecks()));
 
   const page = () =>
     new Response(opts.page ?? PLACEHOLDER_PAGE, {

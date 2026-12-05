@@ -15,14 +15,17 @@ import { withRetry } from "./agent/providers/retry.ts";
 import type { FetchFn, ModelProvider, StreamEvent } from "./agent/providers/types.ts";
 import { ComposioAccounts } from "./apps/composio.ts";
 import { AppConnections } from "./apps/connections.ts";
+import type { Fetch } from "./apps/http.ts";
 import { BrowserKeys } from "./browser/keys.ts";
 import { BrowserRegistry } from "./browser/registry.ts";
 import { type Config, ConfigError, type Env, PROVIDER_KEYS } from "./config.ts";
 import { createDatabase, D1_VARIABLES, type Database } from "./db/database.ts";
 import { ensureSchema } from "./db/schema.ts";
 import { databaseStatus } from "./db/status.ts";
+import { doctor } from "./doctor.ts";
 import { ModelLimits } from "./limits/limits.ts";
 import type { ProviderFactory, RuntimeConfig } from "./runtime/sessions.ts";
+import { type SetupStatus, setupStatus } from "./setupStatus.ts";
 import { setTraceExporter, TraceExporter } from "./tracing.ts";
 import { AccountGateways } from "./web/accounts.ts";
 import { createApp } from "./web/app.ts";
@@ -101,6 +104,13 @@ function runtime(config: Config): RuntimeConfig {
   };
 }
 
+/** What /api/setup shows: doctor's checks on the settings this server started with. */
+function setupFor(env: Env, fetchFn?: FetchFn): () => Promise<SetupStatus> {
+  return setupStatus((out) =>
+    doctor({ env, out, ...(fetchFn ? { fetch: fetchFn as Fetch } : {}) }),
+  );
+}
+
 function memory(config: Config, env: Env): GatewayOptions["memory"] {
   return config.memory.enabled ? { config: config.memory, env } : undefined;
 }
@@ -130,6 +140,7 @@ async function tokenServer(config: Config, db: Database, opts: StartOptions): Pr
     auth: { mode: "token", token, gateway },
     proxySecret: config.proxySecret,
     health: () => databaseStatus(db),
+    setup: setupFor(env, opts.fetch),
   });
   return {
     config,
@@ -228,6 +239,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
       proxySecret: config.proxySecret,
       apps,
       health: () => databaseStatus(db),
+      setup: setupFor(env, opts.fetch),
     });
     return {
       config,
