@@ -131,7 +131,7 @@ export function backupRoutes(router: ApiRouter): void {
     })
     .add("POST", "/api/bots/:bot/backup", async (ctx, request, params) => {
       const bot = await kept(ctx, params);
-      const body = await readObject(request, "Send a backup as GET /api/bots/:bot/backup gives it");
+      const body = await readObject(request, "Send a backup made by GET /api/bots/:bot/backup");
       check(body);
       const memory = body.memory ?? {};
       const notes = body.notes ?? {};
