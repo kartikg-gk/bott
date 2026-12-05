@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@daytonaio/sdk": "^0.232.0",
+    "@llamaindex/liteparse": "^2.22.0",
     "@qdrant/js-client-rest": "^1.20.0",
     "better-sqlite3": "^13.2.0",
     "zod": "^4.6.7"

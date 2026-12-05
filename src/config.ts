@@ -202,6 +202,12 @@ export const SETTINGS: Setting[] = [
   },
   { name: "BOTT_TELEGRAM_APP_TOKEN", about: "Telegram bot that sends messages for bots" },
   { name: "BOTT_COMPOSIO_API_KEY", about: "Composio project key; offers Slack, Jira and more" },
+  {
+    name: "BOTT_OCR",
+    about: "off to stop reading text from images and scanned pages",
+    example: "on",
+  },
+  { name: "BOTT_OCR_DATA", about: "Folder for OCR language data, downloaded once on first use" },
   { name: "BOTT_TAVILY_API_KEY", about: "Tavily key for web search" },
   { name: "BOTT_EXA_API_KEY", about: "Exa key for web search" },
   { name: "BOTT_SCRAPERAPI_API_KEY", about: "ScraperAPI key for reading pages" },

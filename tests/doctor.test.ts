@@ -32,7 +32,6 @@ function folder(): string {
 }
 
 const found = (stdout = ""): ProbeResult => ({ missing: false, status: 0, stdout });
-const absent: ProbeResult = { missing: true, status: null, stdout: "" };
 
 /** Every program is installed unless named otherwise. */
 function programs(answers: Record<string, ProbeResult> = {}): Probe {
@@ -110,9 +109,7 @@ describe("bott doctor", () => {
     expect(run.code).toBe(0);
     expect(run.text).toContain(`D1: answers, schema ${SCHEMA_MARK}`);
     expect(run.text).toContain("ok    Model anthropic/m");
-    for (const tool of ["pdftotext", "pdftoppm", "tesseract"]) {
-      expect(run.text).toContain(`ok    ${tool} is installed`);
-    }
+    expect(run.text).toContain("ok    Documents are read on the server, images and scans included");
     expect(run.lines.at(-1)).toBe("Everything needed is in place.");
   });
 
@@ -245,16 +242,10 @@ describe("bott doctor", () => {
     expect(local.notes).toContainEqual(expect.stringMatching(/BOTT_SANDBOX_NETWORK has no effect/));
   });
 
-  it("only notes document programs that are not installed", async () => {
-    const run = await check(tokenReady(), programs({ pdftotext: absent, tesseract: absent }));
+  it("notes when reading images and scans is turned off", async () => {
+    const run = await check({ ...tokenReady(), BOTT_OCR: "off" });
     expect(run.code).toBe(0);
-    expect(run.notes).toEqual(
-      expect.arrayContaining([
-        expect.stringMatching(/pdftotext is not installed/),
-        expect.stringMatching(/tesseract is not installed/),
-      ]),
-    );
-    expect(run.text).toContain("ok    pdftoppm is installed");
+    expect(run.notes).toContainEqual(expect.stringMatching(/BOTT_OCR is off/));
   });
 
   it("asks for an embeddings service when memory is on", async () => {
