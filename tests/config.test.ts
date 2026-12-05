@@ -22,7 +22,9 @@ describe("reading the settings from the environment", () => {
     expect(config.retentionDays).toBe(7);
     expect(config.thinking).toBeUndefined();
     expect(config.stopSeconds).toBe(30);
-    expect(config.computer.executor).toBe("local");
+    expect(config.computer.executor).toBe("docker");
+    expect(readConfig({ DAYTONA_API_KEY: "dk" }).computer.executor).toBe("daytona");
+    expect(readConfig({ BOTT_EXECUTOR: "local" }).computer.executor).toBe("local");
     expect(config.limits.requestsPerRun).toBe(100);
     expect(config.memory.enabled).toBe(false);
   });
