@@ -27,6 +27,7 @@ import { type TranscriptEntry, textOf } from "../agent/transcript.ts";
 import { type BotApps, LOAD_PLUGIN } from "../apps/access.ts";
 import { type Bot, botRoot, MEMORY_FILES, systemAddition, workspaceDir } from "../bots/bots.ts";
 import type { FolderMirror } from "../bots/folders.ts";
+import { NoteShelf } from "../bots/notes.ts";
 import {
   type Profile,
   profile,
@@ -996,7 +997,8 @@ export class SessionManager {
         if (this.browser?.owns(call.name)) {
           const run = this.browserRuns.get(bot.id);
           if (built.browser === "none" || run === undefined) return errorOutput("Unknown tool");
-          return this.browser.call(bot.id, run, call, signal);
+          const shelf = new NoteShelf(join(botRoot(this.config.stateDir, bot), "memory"));
+          return this.browser.call(bot.id, run, call, signal, { note: (name) => shelf.read(name) });
         }
         if (OWN_TOOL_NAMES.has(call.name)) {
           return answerOwnCall(
