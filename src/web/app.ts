@@ -20,6 +20,7 @@
  * - DELETE /api/account/keys/:provider -> same shape as GET
  * - /api/account/browser and /api/runs/:run/browser, see api/browser.ts
  * - /api/bots/:bot/secrets, see api/secrets.ts
+ * - /api/bots/:bot/backup, see api/backup.ts
  *
  * Either mode, with no sign-in:
  * - GET  /health                  -> { status: "ok", database: "answers", schema: string | null }
@@ -35,6 +36,7 @@ import { bearerAllowed } from "../accounts/localToken.ts";
 import type { AccountModels } from "../accounts/models.ts";
 import type { Account } from "../accounts/store.ts";
 import type { BrowserKeys } from "../browser/keys.ts";
+import { backupRoutes } from "./api/backup.ts";
 import { botRoutes } from "./api/bots.ts";
 import { browserKeyRoutes, browserViewRoutes } from "./api/browser.ts";
 import { chatRoutes } from "./api/chat.ts";
@@ -120,6 +122,7 @@ export function apiRouter(): ApiRouter {
   browserViewRoutes(router);
   uploadRoutes(router);
   secretRoutes(router);
+  backupRoutes(router);
   return router;
 }
 
