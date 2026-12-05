@@ -17,6 +17,7 @@ import { checkDatabase, ImportError, importAccounts, importLocal } from "./db/tr
 import { type DoctorIo, doctor, type Probe } from "./doctor.ts";
 import type { ModelLimits } from "./limits/limits.ts";
 import { runRunners } from "./runner.ts";
+import { githubBackupFor, inTurn } from "./runtime/nightly.ts";
 import type { ProviderFactory } from "./runtime/sessions.ts";
 import { NightlyTidy } from "./runtime/tidy.ts";
 import { type Listening, serveNode } from "./server.ts";
@@ -192,13 +193,19 @@ async function runner(io: Io, config: Config, args: string[]): Promise<number> {
           sessions: gateway.sessions,
           sink: gateway.channel,
           instance: gateway.store.ctx.instance,
-          // Bots that have the nightly notes tidy-up switched on get it from this runner.
-          tidy: new NightlyTidy({
-            store: gateway.store,
-            sessions: gateway.sessions,
-            stateDir: gateway.runtime.stateDir,
-            folders: gateway.folders,
-          }),
+          // Bots with the notes tidy-up or the GitHub backup switched on get them each night.
+          tidy: inTurn([
+            {
+              label: "notes tidy-up",
+              pass: new NightlyTidy({
+                store: gateway.store,
+                sessions: gateway.sessions,
+                stateDir: gateway.runtime.stateDir,
+                folders: gateway.folders,
+              }),
+            },
+            { label: "GitHub backup", pass: githubBackupFor(gateway) },
+          ]),
           // Signed-in accounts also have their connected apps watched.
           ...(watch ? { watch } : {}),
           // Each job is one run for the per-run limits, as a web run is.
