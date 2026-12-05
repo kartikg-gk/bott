@@ -1,8 +1,4 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { AppError } from "./http.ts";
 
 export const MAX_DOCUMENT_BYTES = 8 * 1024 ** 2;
@@ -10,64 +6,76 @@ export const MAX_GMAIL_RESPONSE = 12 * 1024 ** 2;
 const MAX_TEXT_BYTES = 128 * 1024;
 const PAGE_CHARS = 2400;
 const TIMEOUT_MS = 20000;
-const ALLOWED_ENV = new Set([
-  "PATH",
-  "SYSTEMROOT",
-  "WINDIR",
-  "TEMP",
-  "TMP",
-  "TESSDATA_PREFIX",
-  "LANG",
-]);
 
-/** Runs a program with `input` on stdin and returns at most `limit` bytes of its output. */
-export type Execute = (
-  program: string,
-  args: string[],
-  input: Uint8Array,
-  limit: number,
-) => Promise<Buffer>;
+/** Gives the text of one page of a PDF or image, reading pixels only when `ocr` is set. */
+export type Extract = (data: Buffer, page: number, ocr: boolean) => Promise<string>;
 
-/** Runs an extraction program with a small environment, a time limit and an output cap. */
-export const execute: Execute = (program, args, input, limit) =>
-  new Promise((resolve, reject) => {
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined && ALLOWED_ENV.has(key.toUpperCase())) env[key] = value;
+/** Where OCR keeps its language data; it downloads English once on first use. */
+export interface ReaderOptions {
+  ocrData?: string;
+}
+
+/** Whether OCR is on: it is unless BOTT_OCR says off. */
+export function ocrOn(env: Record<string, string | undefined>): boolean {
+  const value = env.BOTT_OCR?.trim().toLowerCase();
+  return !(value && ["0", "off", "false", "no"].includes(value));
+}
+
+type Parser = { parse(input: Buffer): Promise<{ text: string; totalPages: number }> };
+
+/**
+ * Reads pages in this process with liteparse: PDF text directly, scanned pages and images
+ * through its built-in OCR. Nothing has to be installed on the machine. The library is loaded
+ * on first use, so a server on a platform it has no build for still starts.
+ */
+export function liteparse(options: ReaderOptions = {}): Extract {
+  let loading: Promise<typeof import("@llamaindex/liteparse")> | undefined;
+  return async (data, page, ocr) => {
+    loading ??= import("@llamaindex/liteparse");
+    let parser: Parser;
+    try {
+      const { LiteParse } = await loading;
+      parser = new LiteParse({
+        ocrEnabled: ocr,
+        ocrLanguage: "eng",
+        targetPages: String(page),
+        quiet: true,
+        ...(options.ocrData ? { tessdataPath: options.ocrData } : {}),
+      });
+    } catch {
+      loading = undefined;
+      throw new AppError("This server cannot read documents on its platform");
     }
-    const child = spawn(program, args, { env, stdio: ["pipe", "pipe", "ignore"] });
-    const parts: Buffer[] = [];
-    let size = 0;
-    let failure: AppError | undefined;
-    const stop = (error: AppError) => {
-      failure ??= error;
-      child.kill();
-    };
-    const timer = setTimeout(
-      () => stop(new AppError("Turning the document into text took too long")),
-      TIMEOUT_MS,
-    );
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      failure ??=
-        error.code === "ENOENT"
-          ? new AppError(`Install ${program} on the server for document extraction`)
-          : new AppError("The server could not extract this document page");
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new AppError("Turning the document into text took too long")),
+        TIMEOUT_MS,
+      );
     });
-    child.stdout.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > limit)
-        stop(new AppError("The document gave more text than this server will hold"));
-      else parts.push(chunk);
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(Buffer.from(input));
-    child.on("close", (code) => {
+    try {
+      const result = await Promise.race([parser.parse(data), late]);
+      if (page > result.totalPages) {
+        throw new AppError(`The document has ${result.totalPages} page(s)`);
+      }
+      return result.text;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError("The server could not extract this document page");
+    } finally {
       clearTimeout(timer);
-      if (failure) reject(failure);
-      else if (code !== 0) reject(new AppError("The server could not extract this document page"));
-      else resolve(Buffer.concat(parts));
-    });
-  });
+    }
+  };
+}
+
+/** Trims a page of text and refuses one larger than this server holds. */
+function clip(text: string): string {
+  const trimmed = text.trim();
+  if (Buffer.byteLength(trimmed) > MAX_TEXT_BYTES) {
+    throw new AppError("The document gave more text than this server will hold");
+  }
+  return trimmed;
+}
 
 function checkDimensions(width: number, height: number): void {
   if (
@@ -115,13 +123,16 @@ export function documentKind(data: Buffer, mime: string | undefined): "pdf" | "i
   throw new AppError("Only PDF, PNG and JPEG files can be turned into text");
 }
 
-/** Turns PDFs and images into text with pdftotext, pdftoppm and tesseract on the server. */
+/** Turns PDFs and images into text on the server, one page at a time. */
 export class Documents {
   private readonly cache = new Map<string, [string, string]>();
   private running = 0;
   private readonly waiting: (() => void)[] = [];
 
-  constructor(private readonly run: Execute = execute) {}
+  constructor(
+    private readonly pages: Extract = liteparse(),
+    private readonly ocr = true,
+  ) {}
 
   private async slot(): Promise<() => void> {
     if (this.running >= 2) await new Promise<void>((resolve) => this.waiting.push(resolve));
@@ -133,41 +144,14 @@ export class Documents {
   }
 
   private async extract(data: Buffer, kind: string, page: number): Promise<[string, string]> {
-    let image = data;
     if (kind === "pdf") {
-      const folder = await mkdtemp(join(tmpdir(), "bott-doc-"));
-      try {
-        const file = join(folder, "source.pdf");
-        await writeFile(file, data, { mode: 0o600 });
-        const range = ["-f", String(page), "-l", String(page)];
-        const words = (
-          await this.run(
-            "pdftotext",
-            [...range, "-layout", "-enc", "UTF-8", file, "-"],
-            new Uint8Array(),
-            MAX_TEXT_BYTES,
-          )
-        )
-          .toString("utf8")
-          .trim();
-        if (words) return [words, "pdf-text"];
-        image = await this.run(
-          "pdftoppm",
-          [...range, "-singlefile", "-scale-to", "1800", "-png", file],
-          new Uint8Array(),
-          MAX_DOCUMENT_BYTES,
-        );
-      } finally {
-        await rm(folder, { recursive: true, force: true });
-      }
+      const words = clip(await this.pages(data, page, false));
+      if (words) return [words, "pdf-text"];
     }
-    const words = await this.run(
-      "tesseract",
-      ["stdin", "stdout", "-l", "eng"],
-      image,
-      MAX_TEXT_BYTES,
-    );
-    return [words.toString("utf8").trim(), "ocr"];
+    if (!this.ocr) {
+      throw new AppError("Reading images and scanned pages is turned off on this server");
+    }
+    return [clip(await this.pages(data, page, true)), "ocr"];
   }
 
   /** One page of a document's text, from `offset`, with where the next page starts. */

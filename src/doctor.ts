@@ -13,6 +13,7 @@ import { CLIENT_ID_VARIABLE, CLIENT_SECRET_VARIABLE, checkGoogleBind } from "./a
 import { TOKEN_VARIABLE } from "./accounts/localToken.ts";
 import { MASTER_KEY_VARIABLE, masterKey } from "./accounts/sealing.ts";
 import { COMPOSIO_KEY, ComposioClient } from "./apps/composio.ts";
+import { ocrOn } from "./apps/documents.ts";
 import { type Fetch, HttpError } from "./apps/http.ts";
 import {
   type Config,
@@ -51,13 +52,6 @@ const runProgram: Probe = (command, args) => {
   const code = (found.error as { code?: string } | undefined)?.code;
   return { missing: code === "ENOENT", status: found.status, stdout: found.stdout ?? "" };
 };
-
-/** Programs the document tools call on the server, with what is lost without each. */
-const DOCUMENT_TOOLS: [string, string[], string][] = [
-  ["pdftotext", ["-v"], "PDF pages cannot be read as text"],
-  ["pdftoppm", ["-v"], "scanned PDF pages cannot be turned into images for OCR"],
-  ["tesseract", ["--version"], "images and scanned pages cannot be read"],
-];
 
 /** Every BOTT_* setting named in a message that the environment actually sets. */
 function namedIn(message: string, env: Env): string[] {
@@ -265,11 +259,8 @@ export async function doctor(io: DoctorIo): Promise<number> {
     else fix("Memory needs OPENAI_API_KEY (or OPENAI_BASE_URL) for embeddings");
   }
 
-  // Optional programs for reading documents.
-  for (const [command, args, without] of DOCUMENT_TOOLS) {
-    if (probe(command, args).missing) note(`${command} is not installed; ${without}`);
-    else ok(`${command} is installed`);
-  }
+  if (ocrOn(io.env)) ok("Documents are read on the server, images and scans included");
+  else note("BOTT_OCR is off; images and scanned pages are not read");
 
   return finish();
 }

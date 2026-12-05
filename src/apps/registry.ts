@@ -3,7 +3,7 @@ import { bland } from "./bland.ts";
 import { calendar } from "./calendar.ts";
 import { contacts } from "./contacts.ts";
 import { docs } from "./docs.ts";
-import { Documents } from "./documents.ts";
+import { Documents, liteparse, ocrOn } from "./documents.ts";
 import { drive } from "./drive.ts";
 import { github } from "./github.ts";
 import { gmail } from "./gmail.ts";
@@ -80,7 +80,13 @@ export class AppRunner {
     this.fetcher = opts.fetch ?? fetch;
     this.env = opts.env ?? process.env;
     this.accounts = opts.accessToken !== undefined;
-    this.services = { documents: new Documents(), ...opts.services };
+    this.services = {
+      documents: new Documents(
+        liteparse({ ocrData: this.env.BOTT_OCR_DATA?.trim() || undefined }),
+        ocrOn(this.env),
+      ),
+      ...opts.services,
+    };
   }
 
   async configured(name: string): Promise<boolean> {

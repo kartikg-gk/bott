@@ -11,7 +11,7 @@ describe("setup status", () => {
         runs++;
         out("ok    Origin http://localhost:8765");
         out("fix   D1 needs all three settings; set CLOUDFLARE_ACCOUNT_ID as well");
-        out("note  tesseract is not installed; images and scanned pages cannot be read");
+        out("note  BOTT_OCR is off; images and scanned pages are not read");
         out("1 to fix.");
         return 1;
       },
@@ -25,7 +25,7 @@ describe("setup status", () => {
         { level: "fix", text: "D1 needs all three settings; set CLOUDFLARE_ACCOUNT_ID as well" },
         {
           level: "note",
-          text: "tesseract is not installed; images and scanned pages cannot be read",
+          text: "BOTT_OCR is off; images and scanned pages are not read",
         },
       ],
     });
