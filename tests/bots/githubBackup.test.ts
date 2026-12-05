@@ -156,7 +156,7 @@ describe.each(backends)("%s backend: nightly GitHub backup", (kind: Backend) => 
     await nightly.pass({});
     const view = await githubBackupView(store.ctx, ada.id);
     expect(view.lastStatus).toBe("failed");
-    expect(view.lastProblem).toMatch(/write access to ada-org\/notes/);
+    expect(view.lastProblem).toMatch(/install the GitHub app on ada-org\/notes/);
     expect(await nightly.due()).toEqual([]);
     at(MIDNIGHT + DAY + 2 * 3600 + 60);
     expect((await nightly.due()).map((b) => b.id)).toEqual([ada.id]);

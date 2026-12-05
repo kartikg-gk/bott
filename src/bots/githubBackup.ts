@@ -152,7 +152,10 @@ const sameFiles = (a: BotBackup, b: unknown) =>
 function problem(repo: string, error: unknown): string {
   if (error instanceof HttpError) {
     if ([401, 403, 404].includes(error.status)) {
-      return `GitHub would not let the backup into ${repo}; the GitHub connection needs write access to ${repo}`;
+      return (
+        `GitHub would not let the backup into ${repo}; install the GitHub app on ${repo} ` +
+        "with write access to its contents, then connect GitHub again if it asks"
+      );
     }
     if (error.status === 409 || error.status === 422) {
       return "The backup file changed on GitHub while it was being written; the next night tries again";
