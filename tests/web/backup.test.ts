@@ -92,4 +92,45 @@ describe.each(backends)("%s backend: a bot's backup", (kind) => {
     const temp = await gateway.store.createBot({ name: "Temp", role: "r", temporary: true });
     expect((await call(`/api/bots/${temp.id}/backup`)).status).toBe(404);
   });
+
+  it("switches a bot's nightly GitHub backup and tries one on request", async () => {
+    h = new Harness(kind);
+    const gateway = await h.gateway(gated([]));
+    const { call } = h.app(gateway);
+    const ada = await gateway.store.createBot({ name: "Ada", role: "r" });
+    const path = `/api/bots/${ada.id}/backup/github`;
+    expect(await (await call(path)).json()).toEqual({
+      enabled: false,
+      repo: null,
+      lastRun: null,
+      lastStatus: null,
+      lastProblem: null,
+    });
+    for (const json of [
+      {},
+      { enabled: "yes" },
+      { enabled: true, extra: 1 },
+      { enabled: true, repo: 5 },
+      { enabled: true },
+      { enabled: true, repo: "no slash" },
+    ]) {
+      const out = await call(path, { method: "PUT", json });
+      expect(out.status, JSON.stringify(json)).toBe(400);
+    }
+    const on = await call(path, { method: "PUT", json: { enabled: true, repo: "ada-org/notes" } });
+    expect(await on.json()).toMatchObject({ enabled: true, repo: "ada-org/notes" });
+    // This account has no apps, so a write is refused in words the page can show.
+    const tried = await call(`${path}/run`, { method: "POST" });
+    expect(await tried.json()).toMatchObject({
+      lastStatus: "failed",
+      lastProblem: "GitHub is not connected for this account",
+    });
+    const off = await call(path, { method: "PUT", json: { enabled: false } });
+    expect(await off.json()).toMatchObject({ enabled: false, repo: "ada-org/notes" });
+    expect((await call("/api/bots/missing/backup/github")).status).toBe(404);
+    const temp = await gateway.store.createBot({ name: "Temp", role: "r", temporary: true });
+    expect((await call(`/api/bots/${temp.id}/backup/github/run`, { method: "POST" })).status).toBe(
+      404,
+    );
+  });
 });

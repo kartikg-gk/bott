@@ -12,19 +12,39 @@
  *   Adds to what the bot has: files in the backup replace those of the same name, and
  *   anything else the bot has stays. The whole backup is checked before anything is written;
  *   409 while the bot is working.
+ *
+ * The nightly copy to GitHub (bots/githubBackup.ts), written as bott-backups/<bot id>.json:
+ * GithubBackup: { enabled, repo: "owner/name" | null, lastRun: seconds | null,
+ *                 lastStatus: "saved" | "unchanged" | "failed" | null, lastProblem: text | null }
+ * - GET  /api/bots/:bot/backup/github                      -> GithubBackup
+ * - PUT  /api/bots/:bot/backup/github { enabled, repo? }   -> GithubBackup; switching on needs
+ *                                                             a repository; off by default
+ * - POST /api/bots/:bot/backup/github/run                  -> GithubBackup after one write now
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HttpError } from "../../accounts/http.ts";
-import { type Bot, botRoot, MEMORY_FILES } from "../../bots/bots.ts";
+import {
+  BACKUP_KIND,
+  BACKUP_VERSION,
+  memoryDirOf,
+  skillsOf,
+  takeBackup,
+} from "../../bots/backup.ts";
+import { type Bot, MEMORY_FILES } from "../../bots/bots.ts";
+import {
+  BackupSettingError,
+  type GithubAccess,
+  githubBackupView,
+  NightlyBackup,
+  setGithubBackup,
+} from "../../bots/githubBackup.ts";
 import { MAX_NOTES, NOTE_BYTES, NOTE_NAME, NoteShelf } from "../../bots/notes.ts";
 import type { ApiRouter, Ctx } from "../context.ts";
 import { fresh, readObject } from "../router.ts";
-import { checkPackage, FILE_LIMIT, SkillError, SkillFolder } from "../skillFiles.ts";
+import { checkPackage, FILE_LIMIT, SkillError } from "../skillFiles.ts";
 
-const KIND = "bott-bot-backup";
-const VERSION = 1;
 /** The most skill packages one backup may carry. */
 const MAX_SKILLS = 100;
 
@@ -40,46 +60,7 @@ async function kept(ctx: Ctx, params: Record<string, string>): Promise<Bot> {
   return bot;
 }
 
-const memoryDir = (ctx: Ctx, bot: Bot) =>
-  join(botRoot(ctx.gateway.runtime.stateDir, bot), "memory");
-const skillsOf = (ctx: Ctx, bot: Bot) =>
-  new SkillFolder(join(botRoot(ctx.gateway.runtime.stateDir, bot), "skills"));
-
-/** The bot's files as they are now, after a hosted server's stored copy is laid out. */
-async function take(ctx: Ctx, bot: Bot) {
-  await ctx.gateway.folders.fill(bot);
-  const dir = memoryDir(ctx, bot);
-  const memory: Record<string, string> = {};
-  for (const file of MEMORY_FILES) {
-    const path = join(dir, file);
-    memory[file] = existsSync(path) ? readFileSync(path, "utf8") : "";
-  }
-  const shelf = new NoteShelf(dir);
-  const notes: Record<string, string> = {};
-  for (const name of shelf.names()) notes[name] = shelf.read(name) ?? "";
-  const folder = skillsOf(ctx, bot);
-  const skills: Record<string, Record<string, string>> = {};
-  if (existsSync(folder.root)) {
-    for (const entry of readdirSync(folder.root, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      try {
-        skills[entry.name] = folder.read(entry.name);
-      } catch (error) {
-        // A package that would not load for the bot either is left out rather than half-copied.
-        if (!(error instanceof SkillError)) throw error;
-      }
-    }
-  }
-  return {
-    kind: KIND,
-    version: VERSION,
-    made: new Date(ctx.gateway.store.ctx.clock() * 1000).toISOString(),
-    bot: { name: bot.name },
-    memory,
-    notes,
-    skills,
-  };
-}
+const memoryDir = (ctx: Ctx, bot: Bot) => memoryDirOf(ctx.gateway.runtime.stateDir, bot);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -92,8 +73,9 @@ function check(body: Record<string, unknown>): asserts body is Record<string, un
   const refuse = (why: string): never => {
     throw new HttpError(400, why);
   };
-  if (body.kind !== KIND) refuse("This is not a bott bot backup");
-  if (body.version !== VERSION) refuse(`Only backups of version ${VERSION} can be read`);
+  if (body.kind !== BACKUP_KIND) refuse("This is not a bott bot backup");
+  if (body.version !== BACKUP_VERSION)
+    refuse(`Only backups of version ${BACKUP_VERSION} can be read`);
   const memory = body.memory ?? {};
   const notes = body.notes ?? {};
   const skills = body.skills ?? {};
@@ -124,10 +106,55 @@ function check(body: Record<string, unknown>): asserts body is Record<string, un
   }
 }
 
+/** The account's GitHub connection for one request, or undefined when it has no apps. */
+function githubFor(ctx: Ctx, signal: AbortSignal): GithubAccess | undefined {
+  const runner = ctx.gateway.sessions.apps?.runner;
+  return runner ? (work) => runner.read("github", work, signal) : undefined;
+}
+
+const SETTING_SHAPE = 'Send { enabled: true or false, repo?: "owner/name" }';
+
 export function backupRoutes(router: ApiRouter): void {
   router
+    .add("GET", "/api/bots/:bot/backup/github", async (ctx, _request, params) => {
+      const bot = await kept(ctx, params);
+      return fresh(await githubBackupView(ctx.gateway.store.ctx, bot.id));
+    })
+    .add("PUT", "/api/bots/:bot/backup/github", async (ctx, request, params) => {
+      const bot = await kept(ctx, params);
+      const body = await readObject(request, SETTING_SHAPE);
+      const keys = Object.keys(body);
+      const shaped =
+        typeof body.enabled === "boolean" &&
+        keys.every((key) => key === "enabled" || key === "repo") &&
+        (body.repo === undefined || typeof body.repo === "string");
+      if (!shaped) throw new HttpError(400, SETTING_SHAPE);
+      try {
+        return fresh(
+          await setGithubBackup(ctx.gateway.store.ctx, bot.id, {
+            enabled: body.enabled as boolean,
+            ...(typeof body.repo === "string" ? { repo: body.repo } : {}),
+          }),
+        );
+      } catch (error) {
+        if (error instanceof BackupSettingError) throw new HttpError(400, error.message);
+        throw error;
+      }
+    })
+    .add("POST", "/api/bots/:bot/backup/github/run", async (ctx, request, params) => {
+      const bot = await kept(ctx, params);
+      const nightly = new NightlyBackup({
+        store: ctx.gateway.store,
+        stateDir: ctx.gateway.runtime.stateDir,
+        folders: ctx.gateway.folders,
+        github: githubFor(ctx, request.signal),
+      });
+      return fresh(await nightly.run(bot, request.signal));
+    })
     .add("GET", "/api/bots/:bot/backup", async (ctx, _request, params) => {
-      return fresh(await take(ctx, await kept(ctx, params)));
+      const bot = await kept(ctx, params);
+      const where = { stateDir: ctx.gateway.runtime.stateDir, folders: ctx.gateway.folders };
+      return fresh(await takeBackup(where, bot, ctx.gateway.store.ctx.clock()));
     })
     .add("POST", "/api/bots/:bot/backup", async (ctx, request, params) => {
       const bot = await kept(ctx, params);
@@ -150,7 +177,7 @@ export function backupRoutes(router: ApiRouter): void {
       for (const [name, text] of Object.entries(notes)) {
         writeFileSync(join(shelf.dir, `${name}.md`), text, "utf8");
       }
-      const folder = skillsOf(ctx, bot);
+      const folder = skillsOf(ctx.gateway.runtime.stateDir, bot);
       for (const [name, files] of Object.entries(skills)) folder.write(name, files);
       await folders.keep(bot);
       sessions.restartIdle(bot.id);
