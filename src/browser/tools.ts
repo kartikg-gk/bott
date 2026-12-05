@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { HostTool, HostToolCall } from "../agent/session.ts";
 import { errorOutput, type ToolOutput } from "../agent/tools.ts";
 import { CdpError, CdpGone } from "./cdp.ts";
+import { describe, describeChange, siteNoteName } from "./changes.ts";
 import { type BrowserKey, ENGINES, PageRefused, type Snapshot } from "./page.ts";
 import type { BrowserRegistry } from "./registry.ts";
 
@@ -43,7 +44,10 @@ export function browserTools(writes = true): HostTool[] {
         "Load a web address in your own browser for this run, then describe what loaded. The " +
         "engine is kitesurf unless you choose chromium; pick chromium only when a page does " +
         "not work in kitesurf or the person wants to watch and take over. Changing engine " +
-        "starts an empty browser, so sign-ins and open pages are lost.",
+        "starts an empty browser, so sign-ins and open pages are lost. When you work out how " +
+        "a site goes (where to sign in, which steps a task takes), save it briefly with " +
+        "write_note under site- and the host with dots as hyphens, such as site-github-com; " +
+        "that note is shown here whenever you open a page on the site again.",
       input: SCHEMAS.browser_open,
       readOnly: true,
     },
@@ -63,7 +67,9 @@ export function browserTools(writes = true): HostTool[] {
     {
       name: "browser_click",
       description:
-        "Click a numbered control from your latest snapshot, then describe the page after it." +
+        "Click a numbered control from your latest snapshot. The answer lists only what " +
+        "changed on the page since your last look, or the whole page when the address " +
+        "changed." +
         NO_SECRETS,
       input: SCHEMAS.browser_click,
       readOnly: false,
@@ -74,7 +80,7 @@ export function browserTools(writes = true): HostTool[] {
         "Put text into a numbered field from your latest snapshot. By default it replaces what " +
         "the field held; set replace to false to add to the end. For a dropdown, give the " +
         "option's shown text or value. Set enter to true to press Enter afterwards, which " +
-        "usually sends a form." +
+        "usually sends a form. Like a click, the answer lists only what changed." +
         NO_SECRETS,
       input: SCHEMAS.browser_type,
       readOnly: false,
@@ -82,18 +88,31 @@ export function browserTools(writes = true): HostTool[] {
   ];
 }
 
-/** What the bot reads about a page. */
-export function describe(page: Snapshot): string {
-  const lines = [`Title: ${page.title || "(none)"}`, `Address: ${page.url}`, "", "Text:"];
-  lines.push(page.text || "(no text)");
-  if (page.textCut) lines.push("[text cut short]");
-  lines.push("", "Controls:");
-  if (page.controls.length === 0) lines.push("(none)");
-  for (const c of page.controls) {
-    lines.push(`[${c.n}] ${c.kind} "${c.label}"${c.detail ? ` (${c.detail})` : ""}`);
+export { describe };
+
+/** The most of a site note shown when a page on that site is opened. */
+const SITE_NOTE_SHOWN = 2000;
+
+/** What a browser call may read from the bot's own notes. */
+export interface BrowserCallOptions {
+  /** The bot's note of this name, or null when it has none. */
+  note?: (name: string) => string | null;
+}
+
+/** The bot's note on the site of `page`, ready to put above its description, or "". */
+function siteNote(page: Snapshot, opts: BrowserCallOptions): string {
+  const name = siteNoteName(page.url);
+  if (!name || !opts.note) return "";
+  let text: string | null;
+  try {
+    text = opts.note(name);
+  } catch {
+    return "";
   }
-  if (page.controlsCut) lines.push("[more controls not listed]");
-  return lines.join("\n");
+  if (!text?.trim()) return "";
+  const shown =
+    text.length > SITE_NOTE_SHOWN ? `${text.slice(0, SITE_NOTE_SHOWN)}\n[note cut short]` : text;
+  return `Your note on this site (notes/${name}.md):\n${shown.trim()}\n\n`;
 }
 
 export const LIVE_MODES = ["tab", "devtools", "full"] as const;
@@ -123,6 +142,9 @@ function webAddress(raw: string): string | null {
  * Browser Run key saved; each run's browser lives in the shared registry.
  */
 export class BotBrowser {
+  /** The page each bot last read in each run, keyed by run then bot, to tell what changed. */
+  private readonly lastSeen = new Map<string, Snapshot>();
+
   constructor(
     private readonly registry: BrowserRegistry,
     readonly account: string,
@@ -144,6 +166,7 @@ export class BotBrowser {
     run: string,
     call: HostToolCall,
     signal?: AbortSignal,
+    opts: BrowserCallOptions = {},
   ): Promise<ToolOutput> {
     if (!this.owns(call.name)) return errorOutput("Unknown tool");
     const name = call.name as Name;
@@ -151,6 +174,7 @@ export class BotBrowser {
     if (!parsed.success) return errorOutput(`Invalid arguments for ${name}.`);
     if (signal?.aborted) return errorOutput("The run was stopped.");
     const owner = { account: this.account, bot, run };
+    const seen = `${run}\n${bot}`;
     try {
       if (name === "browser_open") {
         const args = parsed.data as z.infer<typeof SCHEMAS.browser_open>;
@@ -160,10 +184,17 @@ export class BotBrowser {
         if (!key) return errorOutput("No Browser Run key is saved for this account.");
         const session = await this.registry.use(owner, key, args.engine);
         await session.navigate(url);
-        return say(`Engine: ${session.engine}\n${describe(await session.snapshot())}`);
+        const page = await session.snapshot();
+        this.lastSeen.set(seen, page);
+        return say(`Engine: ${session.engine}\n${siteNote(page, opts)}${describe(page)}`);
       }
       const session = await this.registry.current(owner);
       if (!session) return errorOutput("No page is open yet; use browser_open first.");
+      if (name === "browser_snapshot") {
+        const page = await session.snapshot();
+        this.lastSeen.set(seen, page);
+        return say(describe(page));
+      }
       if (name === "browser_click") {
         const args = parsed.data as z.infer<typeof SCHEMAS.browser_click>;
         await session.click(args.control);
@@ -174,7 +205,10 @@ export class BotBrowser {
           enter: args.enter ?? false,
         });
       }
-      return say(describe(await session.snapshot()));
+      const page = await session.snapshot();
+      const before = this.lastSeen.get(seen);
+      this.lastSeen.set(seen, page);
+      return say(describeChange(before, page));
     } catch (error) {
       if (error instanceof PageRefused) return errorOutput(error.message);
       if (error instanceof CdpGone) {
@@ -207,8 +241,11 @@ export class BotBrowser {
     return { engine: "kitesurf", image: { type: "image/jpeg", data: await session.screenshot() } };
   }
 
-  /** Closes the run's browsers. */
+  /** Closes the run's browsers and forgets the pages its bots last read. */
   end(run: string): Promise<void> {
+    for (const key of this.lastSeen.keys()) {
+      if (key.startsWith(`${run}\n`)) this.lastSeen.delete(key);
+    }
     return this.registry.endRun(this.account, run);
   }
 }
