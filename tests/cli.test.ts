@@ -124,6 +124,28 @@ describe("the command line", () => {
     expect(await finished).toBe(0);
   });
 
+  it("serves a 'not set up yet' page while a setting is missing, naming it only in the terminal", async () => {
+    const stop = new AbortController();
+    const run = io(
+      { BOTT_STATE_DIR: folder(), BOTT_AUTH: "google", BOTT_PORT: "0" },
+      { signal: stop.signal },
+    );
+    const finished = main(["run"], run.io);
+    let port: string | undefined;
+    for (let tries = 0; tries < 200 && !port; tries++) {
+      port = /not set up yet" page on port (\d+)/.exec(run.text())?.[1];
+      if (!port) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (!port) throw new Error(`the locked page was not served: ${run.text()}`);
+    expect(run.text()).toContain("BOTT_ORIGIN");
+    const page = await fetch(`http://127.0.0.1:${port}/`);
+    expect(await page.text()).toContain("Not set up yet");
+    const session = await fetch(`http://127.0.0.1:${port}/auth/session`);
+    expect(await session.json()).toMatchObject({ configured: false });
+    stop.abort();
+    expect(await finished).toBe(1);
+  });
+
   it("lets a running run finish when told to stop, refusing new requests meanwhile", async () => {
     const stop = new AbortController();
     const gate = new Gate();
