@@ -36,9 +36,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
 
   it("fills a bot's folders from the stored notes and skill files", async () => {
     const { db, bot, mirror, root } = await setup();
-    await db.run("INSERT INTO bot_memory VALUES('main',?,'FACTS.md','Knows tides.',1)", [
-      bot.id,
-    ]);
+    await db.run("INSERT INTO bot_memory VALUES('main',?,'FACTS.md','Knows tides.',1)", [bot.id]);
     await db.run("INSERT INTO bot_memory VALUES('main',?,'other.txt','not a note',1)", [bot.id]);
     await db.run("INSERT INTO skill_files VALUES('main',?,'tides','SKILL.md','body','r1')", [
       bot.id,
