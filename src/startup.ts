@@ -31,6 +31,7 @@ import { AccountGateways } from "./web/accounts.ts";
 import { createApp } from "./web/app.ts";
 import { accountAppStores, connectedApps } from "./web/apps.ts";
 import { Gateway, type GatewayOptions } from "./web/gateway.ts";
+import { type Asset, loadInterface } from "./web/page.ts";
 
 export interface StartOptions {
   /** Where secrets and keys are read from; the process environment when left out. */
@@ -139,6 +140,7 @@ async function tokenServer(config: Config, db: Database, opts: StartOptions): Pr
   const handler = createApp({
     auth: { mode: "token", token, gateway },
     proxySecret: config.proxySecret,
+    ...ui(),
     health: () => databaseStatus(db),
     setup: setupFor(env, opts.fetch),
   });
@@ -237,6 +239,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
         gateway: (account) => built.gateway(account),
       },
       proxySecret: config.proxySecret,
+      ...ui(),
       apps,
       health: () => databaseStatus(db),
       setup: setupFor(env, opts.fetch),
@@ -261,6 +264,12 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
 }
 
 /** Opens the database, brings its schema up to date and builds the server on it. */
+/** The page and its files, when the `web` folder is there. */
+function ui(): { page?: string; assets?: Map<string, Asset> } {
+  const found = loadInterface();
+  return found ? { page: found.page, assets: found.assets } : {};
+}
+
 export async function startServer(config: Config, opts: StartOptions = {}): Promise<Server> {
   const env = opts.env ?? process.env;
   // A hosted function's disk is gone at its next cold start, so its data must live in D1.

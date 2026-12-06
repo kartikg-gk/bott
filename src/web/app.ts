@@ -54,6 +54,7 @@ import { watcherRoutes } from "./api/watchers.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
 import type { ApiRouter, Ctx } from "./context.ts";
 import type { Gateway } from "./gateway.ts";
+import type { Asset } from "./page.ts";
 import { fresh, Router, readJson } from "./router.ts";
 
 /** The environment variable holding the secret a trusted proxy sends with every request. */
@@ -101,8 +102,10 @@ export interface AppOptions {
   auth: TokenAuth | GoogleAuth;
   /** When set, every request must carry it in the proxy header; nothing reaches us directly. */
   proxySecret?: string | undefined;
-  /** The page served at "/"; a short placeholder until the interface is designed. */
+  /** The page served at "/"; a short placeholder when the interface is not there. */
   page?: string;
+  /** Files the page loads, by path ("/app.js"); served to anyone, they hold no data. */
+  assets?: Map<string, Asset>;
   /** Connected apps; none until the apps layer is part of the build. */
   apps?: AppsSeam;
   /** Checks the database for /health; without it /health only says the server is up. */
@@ -157,6 +160,18 @@ function accountRoutes(router: ApiRouter, models: AccountModels): void {
 }
 
 /** Where a provider sends the browser back after someone connects an app. */
+/** Sent with the page and its files: nothing from elsewhere runs or frames it. */
+const PAGE_HEADERS = {
+  "Cache-Control": "no-cache",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "same-origin",
+  "Content-Security-Policy":
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+    "connect-src 'self'; " +
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
+
 const APP_CALLBACK = /^\/auth\/apps\/([a-z0-9_-]+)\/callback$/;
 
 /** The request handler for the page and the API, in either sign-in mode. */
@@ -173,8 +188,18 @@ export function createApp(opts: AppOptions): (request: Request) => Promise<Respo
 
   const page = () =>
     new Response(opts.page ?? PLACEHOLDER_PAGE, {
-      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+      headers: { ...PAGE_HEADERS, "Content-Type": "text/html; charset=utf-8" },
     });
+
+  /** One of the page's own files, or null when `path` names none. */
+  const asset = (request: Request, path: string): Response | null => {
+    if (request.method !== "GET" && request.method !== "HEAD") return null;
+    const found = opts.assets?.get(path);
+    if (!found) return null;
+    return new Response(request.method === "HEAD" ? null : found.body, {
+      headers: { ...PAGE_HEADERS, "Content-Type": found.type },
+    });
+  };
 
   /** Up or not, and which schema; never a path, an error text or anything about an account. */
   async function health(request: Request): Promise<Response> {
@@ -267,6 +292,8 @@ export function createApp(opts: AppOptions): (request: Request) => Promise<Respo
       const path = new URL(request.url).pathname;
       // Probes from a load balancer or uptime check name whatever host they like.
       if (path === "/health") return await health(request);
+      const file = asset(request, path);
+      if (file) return file;
       return auth.mode === "google"
         ? await google(request, path, auth)
         : await local(request, path, auth);
