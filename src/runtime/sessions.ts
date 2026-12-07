@@ -19,6 +19,7 @@ import {
 } from "../agent/session.ts";
 import { jsonlSessionStore, memorySessionStore, type SessionStore } from "../agent/sessionStore.ts";
 import { loadSkills, type Skill } from "../agent/skills.ts";
+import { claudeCodeTool } from "../agent/tools/claudeCode.ts";
 import { fileTools } from "../agent/tools/files.ts";
 import { shellTool } from "../agent/tools/shell.ts";
 import type { Workspace } from "../agent/tools/workspace.ts";
@@ -41,7 +42,7 @@ import { ensureStarters } from "../bots/starters.ts";
 import type { UploadShelf } from "../bots/uploads.ts";
 import { type BotBrowser, browserTools } from "../browser/tools.ts";
 import { type ComputerFactory, makeComputer } from "../computers/index.ts";
-import { type ComputerSettings, computerSettings } from "../computers/settings.ts";
+import { type ComputerSettings, computerName, computerSettings } from "../computers/settings.ts";
 import { Lease } from "../db/leases.ts";
 import { TurnLock } from "../lock.ts";
 import type { Route } from "../store/routes.ts";
@@ -918,7 +919,13 @@ export class SessionManager {
     if (plugins.length > 0) sections.push(`# Apps\nYou may use these apps: ${plugins.join(", ")}.`);
     const system = buildSystem({ base: BASE, instructions: sections.join("\n\n"), skills });
     const vault = this.secrets;
-    const tools = [...fileTools(ws), shellTool(ws, vault ? () => vault.env(bot.id) : undefined)];
+    const granted = vault ? () => vault.env(bot.id) : undefined;
+    const tools = [...fileTools(ws), shellTool(ws, granted)];
+    // Claude Code runs only on a container of the bot's own, where the person can sign it in.
+    if (this.settings.executor === "docker") {
+      const container = computerName(this.store.ctx.instance, bot.id);
+      tools.push(claudeCodeTool(ws, { container, ...(granted ? { secrets: granted } : {}) }));
+    }
     const browser = (await this.browser?.available()) ? "all" : "none";
     const signature = JSON.stringify([
       system,

@@ -12,6 +12,14 @@ import { quote } from "./shell.ts";
 export const CONTAINER_ROOT = "/workspace";
 /** Where the bot's memory notes are mounted, read-only, inside its container. */
 export const MEMORY_MOUNT = "/bot/memory";
+/**
+ * Where Claude Code keeps its settings and sign-in inside the container: a volume of its own,
+ * so a person's sign-in outlives the container being made again.
+ */
+export const CLAUDE_HOME = "/claude";
+
+/** The volume that holds a container's Claude Code sign-in. */
+export const claudeVolume = (container: string): string => `${container}-claude`;
 
 export interface CliResult {
   code: number | null;
@@ -154,6 +162,10 @@ export function dockerComputer(opts: DockerOptions): Workspace {
           bind(opts.hostRoot, CONTAINER_ROOT, false),
           "--mount",
           bind(opts.memoryDir, MEMORY_MOUNT, true),
+          "--mount",
+          `type=volume,source=${claudeVolume(opts.name)},target=${CLAUDE_HOME}`,
+          "-e",
+          `CLAUDE_CONFIG_DIR=${CLAUDE_HOME}`,
           "-w",
           CONTAINER_ROOT,
           opts.image,
@@ -247,6 +259,8 @@ export function dockerComputer(opts: DockerOptions): Workspace {
       if (result.code !== 0 && !result.stderr.includes("No such container")) {
         throw new ComputerError(`Docker could not delete ${opts.name}`);
       }
+      // The Claude Code sign-in belongs to this computer, so it goes with it.
+      await cli(["volume", "rm", "-f", claudeVolume(opts.name)]);
     },
   };
 }

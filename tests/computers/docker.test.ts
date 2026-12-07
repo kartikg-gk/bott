@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  CLAUDE_HOME,
   type CliResult,
   CONTAINER_ROOT,
   type DockerCli,
@@ -113,6 +114,8 @@ describe("docker computer", () => {
     expect(create).toContain(
       `type=bind,source=${join(base, "memory")},target=${MEMORY_MOUNT},readonly`,
     );
+    expect(create).toContain(`type=volume,source=bott-bot-main-abc-claude,target=${CLAUDE_HOME}`);
+    expect(create).toContain(`CLAUDE_CONFIG_DIR=${CLAUDE_HOME}`);
     expect(create.slice(-3)).toEqual(["debian:bookworm-slim", "sleep", "infinity"]);
 
     const exec = calls.at(-1) as string[];
@@ -258,7 +261,9 @@ describe("docker computer", () => {
     expect(calls.filter((c) => c[0] === "stop")).toEqual([
       ["stop", "-t", "5", "bott-bot-main-abc"],
     ]);
-    expect(calls.at(-1)).toEqual(["rm", "-f", "bott-bot-main-abc"]);
+    expect(calls.at(-2)).toEqual(["rm", "-f", "bott-bot-main-abc"]);
+    // The Claude Code sign-in kept for this computer goes with it.
+    expect(calls.at(-1)).toEqual(["volume", "rm", "-f", "bott-bot-main-abc-claude"]);
   });
 
   it("fails loudly when docker cannot remove the container", async () => {
