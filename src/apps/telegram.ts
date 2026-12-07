@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { TurnLock } from "../lock.ts";
 import type { App } from "./app.ts";
 import { type LinkCodes, linkCodes, MemoryFlows } from "./credentials.ts";
 import { AppError, type Fetch, jsonOutput } from "./http.ts";
@@ -56,7 +57,7 @@ export class TelegramLinks {
   private readonly codes: LinkCodes;
   /** The next update this process expects; Telegram's own record decides what comes back. */
   private nextUpdate = 0;
-  private reading: Promise<void> = Promise.resolve();
+  private readonly reading = new TurnLock();
 
   constructor(
     token: string,
@@ -113,9 +114,7 @@ export class TelegramLinks {
    * a private chat. Reads never overlap, so no update is handled twice.
    */
   confirm(account: string, save: (owner: string, chat: number) => Promise<void>): Promise<void> {
-    const turn = this.reading.then(() => this.drain(account, save));
-    this.reading = turn.catch(() => {});
-    return turn;
+    return this.reading.with(() => this.drain(account, save));
   }
 
   private async drain(account: string, save: (owner: string, chat: number) => Promise<void>) {

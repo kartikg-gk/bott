@@ -1,3 +1,4 @@
+import { TurnLock } from "../lock.js";
 import type { StoreContext } from "../store/context.js";
 import { type Fact, FactStore, type Scope } from "./facts.js";
 import type { VectorIndex } from "./vectors.js";
@@ -28,7 +29,7 @@ export class Memory {
   readonly limit: number;
   readonly floor: number;
   readonly budget: number;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly turns = new TurnLock();
 
   private constructor(
     ctx: StoreContext,
@@ -100,8 +101,6 @@ export class Memory {
 
   /** Index work runs one call at a time. */
   private locked<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(work);
-    this.queue = next.catch(() => {});
-    return next;
+    return this.turns.with(work);
   }
 }

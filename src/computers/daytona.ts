@@ -7,6 +7,7 @@ import {
   type RunResult,
   type Workspace,
 } from "../agent/tools/workspace.ts";
+import { TurnLock } from "../lock.ts";
 import { ComputerError } from "./docker.ts";
 import { posixFiles, type Shell } from "./posix.ts";
 import { quote } from "./shell.ts";
@@ -60,13 +61,11 @@ const started = (sandbox: Sandbox) => String(sandbox.state ?? "").toLowerCase() 
 export function daytonaComputer(opts: DaytonaOptions): Workspace {
   let client: Daytona | undefined;
   let sandbox: Sandbox | undefined;
-  let chain: Promise<unknown> = Promise.resolve();
+  const turns = new TurnLock();
 
   /** Runs `step` after every earlier one, so starts and stops never overlap. */
   function locked<T>(step: () => Promise<T>): Promise<T> {
-    const next = chain.then(step, step);
-    chain = next.catch(() => {});
-    return next;
+    return turns.with(step);
   }
 
   async function connect(withoutKey: string): Promise<{ api: Sdk; daytona: Daytona }> {

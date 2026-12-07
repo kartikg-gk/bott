@@ -43,6 +43,7 @@ import { type BotBrowser, browserTools } from "../browser/tools.ts";
 import { type ComputerFactory, makeComputer } from "../computers/index.ts";
 import { type ComputerSettings, computerSettings } from "../computers/settings.ts";
 import { Lease } from "../db/leases.ts";
+import { TurnLock } from "../lock.ts";
 import type { Route } from "../store/routes.ts";
 import type { Store } from "../store/store.ts";
 import { observeEvent } from "../tracing.ts";
@@ -147,22 +148,6 @@ const BASE =
 
 const SWEEP_SECONDS = 60;
 
-/** Waiters run in arrival order; `acquire` resolves with the release function. */
-class Mutex {
-  private tail: Promise<void> = Promise.resolve();
-
-  async acquire(): Promise<() => void> {
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const before = this.tail;
-    this.tail = before.then(() => held);
-    await before;
-    return release;
-  }
-}
-
 interface Built {
   system: string;
   tools: ToolSpec[];
@@ -212,9 +197,9 @@ const keyOf = (route: Route) => {
 export class SessionManager {
   private readonly live = new Map<string, Live>();
   private readonly delegations = new Set<Live>();
-  private readonly locks = new Map<string, Mutex>();
+  private readonly locks = new Map<string, TurnLock>();
   private readonly workspaces = new Map<string, Workspace>();
-  private readonly creating = new Mutex();
+  private readonly creating = new TurnLock();
   /** Bots running a prompt or delegation in this process. */
   private readonly activeBots = new Set<string>();
   /** Bots running scheduled or event work in this process. */
@@ -545,7 +530,7 @@ export class SessionManager {
       id = saved ? basename(saved, ".jsonl") : randomUUID();
       sessionFile = saved ?? (own ? null : await this.newFile(id));
       if (!saved && sessionFile) await rememberSession(this.store, target.id, { sessionFile });
-      release = await this.lockFor(sessionKey(id)).acquire();
+      release = await this.lockFor(sessionKey(id)).enter();
       // A cached copy would miss this run's messages; it reloads on its next use.
       this.drop(sessionKey(id));
       const built = await this.build(target);
@@ -739,10 +724,10 @@ export class SessionManager {
     return this.store.ctx.clock();
   }
 
-  private lockFor(key: string): Mutex {
+  private lockFor(key: string): TurnLock {
     let lock = this.locks.get(key);
     if (!lock) {
-      lock = new Mutex();
+      lock = new TurnLock();
       this.locks.set(key, lock);
     }
     return lock;
@@ -768,7 +753,7 @@ export class SessionManager {
    */
   private async holdBot(botId: string, wait: boolean): Promise<() => Promise<void>> {
     if (!wait && this.activeBots.has(botId)) throw new BotBusy();
-    const unlock = await this.lockFor(`bot:${botId}`).acquire();
+    const unlock = await this.lockFor(`bot:${botId}`).enter();
     this.activeBots.add(botId);
     const lease = new Lease(this.store.ctx.db, `bot-${botId}`, {
       ttlSeconds: BOT_LEASE_SECONDS,
@@ -839,7 +824,7 @@ export class SessionManager {
   private async lockRoute(routeId: number): Promise<() => void> {
     for (;;) {
       const key = keyOf(await this.current(routeId));
-      const release = await this.lockFor(key).acquire();
+      const release = await this.lockFor(key).enter();
       if (keyOf(await this.current(routeId)) === key) return release;
       release();
     }
@@ -853,7 +838,7 @@ export class SessionManager {
 
   /** Gives the route a session id (and file) if it has none, then returns its live session. */
   private async liveFor(routeId: number): Promise<{ live: Live; route: Route; bot: Bot }> {
-    const release = await this.creating.acquire();
+    const release = await this.creating.enter();
     try {
       let route = await this.current(routeId);
       const bot = await this.store.bot(route.bot ?? (await this.store.chief()).id);

@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import type { Bot } from "../bots/bots.js";
 import { savedSession } from "../bots/profiles.js";
+import { TurnLock } from "../lock.js";
 import type { ExchangeHooks } from "../runtime/dispatcher.js";
 import type { SessionManager } from "../runtime/sessions.js";
 import { type InboxItem, REPORT_IDS } from "../store/inbox.js";
@@ -29,7 +30,7 @@ export function sessionModelCall(
   sessions: Pick<SessionManager, "background">,
   seconds: number,
 ): (route: Route) => ModelCall {
-  let queue: Promise<unknown> = Promise.resolve();
+  const turns = new TurnLock();
   const once = async (route: Route, prompt: string): Promise<string> => {
     const bot = await extractorBot(store);
     await forgetSession(store, bot.id);
@@ -45,11 +46,7 @@ export function sessionModelCall(
       await forgetSession(store, bot.id);
     }
   };
-  return (route) => (prompt) => {
-    const next = queue.then(() => once(route, prompt));
-    queue = next.catch(() => {});
-    return next;
-  };
+  return (route) => (prompt) => turns.with(() => once(route, prompt));
 }
 
 async function extractorBot(store: Store): Promise<Bot> {
