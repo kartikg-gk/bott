@@ -281,6 +281,29 @@ async function greeting(ctx: Ctx, _request: Request, params: Record<string, stri
   return fresh({ text });
 }
 
+/**
+ * Wipes a bot's chat lines and starts its conversation over, so the next message begins with
+ * no earlier turns. Notes, memory and files stay. When another bot is selected, the page's
+ * conversation is pointed back at it afterwards.
+ */
+async function clearChat(ctx: Ctx, _request: Request, params: Record<string, string>) {
+  const bot = await visible(ctx, params.bot as string);
+  requireIdle(ctx, bot);
+  const { store, sessions } = ctx.gateway;
+  const route = await store.conversation(WEB_CHAT, ctx.actor);
+  const selected = route.bot;
+  const onBot = selected === bot.id ? route : await sessions.switchBot(route, bot);
+  const restarted = await sessions.fresh(onBot);
+  if (selected && selected !== bot.id) await sessions.switchBot(restarted, { id: selected });
+  const { db, instance } = store.ctx;
+  const counted = await db.query("SELECT count(*) AS n FROM bot_chat WHERE instance=? AND bot=?", [
+    instance,
+    bot.id,
+  ]);
+  await db.run("DELETE FROM bot_chat WHERE instance=? AND bot=?", [instance, bot.id]);
+  return fresh({ cleared: Number(counted[0]?.n ?? 0) });
+}
+
 export function botRoutes(router: ApiRouter): void {
   router
     .add("GET", "/api/bots", list)
@@ -294,6 +317,7 @@ export function botRoutes(router: ApiRouter): void {
       const bot = await visible(ctx, params.bot as string);
       return fresh(await chat(ctx, bot.id, 200));
     })
+    .add("DELETE", "/api/bots/:bot/messages", clearChat)
     .add("GET", "/api/bots/:bot/export", async (ctx, _r, params) => {
       const bot = await visible(ctx, params.bot as string);
       return fresh(await chat(ctx, bot.id, null));

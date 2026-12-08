@@ -106,6 +106,50 @@ describe.each(backends)("%s backend", (kind) => {
     expect((await (await call(`/api/bots/${chief.id}/export`)).json()) as Json[]).toHaveLength(205);
   });
 
+  it("clears a bot's chat and starts its conversation over, only when it is quiet", async () => {
+    h = new Harness(kind);
+    const gate = new Gate();
+    const gateway = await h.gateway(gated([reply("noted"), reply("busy")], { 1: gate }));
+    const { call } = h.app(gateway);
+    const chief = await gateway.store.chief();
+    await call("/api/messages", { method: "POST", json: { text: "remember 42" } });
+    await gateway.dispatcher.idle();
+    await recordChat(gateway.store, chief.id, "assistant", "an older line");
+    expect((await gateway.store.conversation(WEB_CHAT, gateway.actor)).session).not.toBeNull();
+
+    await call("/api/messages", { method: "POST", json: { text: "work" } });
+    await gate.reached;
+    const busy = await call(`/api/bots/${chief.id}/messages`, { method: "DELETE" });
+    expect(busy.status).toBe(409);
+    gate.release();
+    await gateway.dispatcher.idle();
+
+    const cleared = await call(`/api/bots/${chief.id}/messages`, { method: "DELETE" });
+    expect(cleared.status).toBe(200);
+    expect(((await cleared.json()) as Json).cleared).toBeGreaterThan(0);
+    expect(await (await call(`/api/bots/${chief.id}/messages`)).json()).toEqual([]);
+    const route = await gateway.store.conversation(WEB_CHAT, gateway.actor);
+    expect(route.session).toBeNull();
+    expect(route.bot).toBe(chief.id);
+  });
+
+  it("clears another bot's chat without moving the conversation off the selected bot", async () => {
+    h = new Harness(kind);
+    const gateway = await h.gateway(gated([]));
+    const { call } = h.app(gateway);
+    const chief = await gateway.store.chief();
+    const ada = await gateway.store.createBot({ name: "Ada", role: "r" });
+    await recordChat(gateway.store, ada.id, "assistant", "ada's line");
+    await recordChat(gateway.store, chief.id, "assistant", "chief's line");
+    const cleared = await call(`/api/bots/${ada.id}/messages`, { method: "DELETE" });
+    expect(await cleared.json()).toEqual({ cleared: 1 });
+    expect(await (await call(`/api/bots/${ada.id}/messages`)).json()).toEqual([]);
+    expect(await (await call(`/api/bots/${chief.id}/messages`)).json()).toHaveLength(1);
+    expect((await gateway.store.conversation(WEB_CHAT, gateway.actor)).bot).toBe(chief.id);
+    const hidden = await gateway.store.createBot({ name: "Temp", role: "x", temporary: true });
+    expect((await call(`/api/bots/${hidden.id}/messages`, { method: "DELETE" })).status).toBe(404);
+  });
+
   it("switches the main conversation to another bot only when it is quiet", async () => {
     h = new Harness(kind);
     const gate = new Gate();
