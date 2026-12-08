@@ -211,6 +211,7 @@ export class WebChannel implements Sink {
       state.usage.output += usage.output;
       state.usage.cache_read += usage.cacheRead;
       state.usage.cache_write += usage.cacheWrite;
+      if (usage.cost) state.usage.cost_usd += usage.cost.total;
     }
   }
 

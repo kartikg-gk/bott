@@ -51,6 +51,19 @@ describe.each(backends)("%s backend", (kind) => {
     expect(await journal.get(run, gateway.actor + 1)).toBeNull();
   });
 
+  it("adds up the price the provider states on each model message", async () => {
+    h = new Harness(kind);
+    const priced = { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0021 } };
+    const gateway = await h.gateway(gated([reply("done", priced)]));
+    const route = await gateway.journal.route(gateway.actor, null);
+    const { run } = await gateway.journal.queue(route, "go");
+    await gateway.dispatch();
+    await gateway.dispatcher.idle();
+    const ended = await gateway.journal.get(run, gateway.actor);
+    expect(ended?.usage?.model_messages).toBe(1);
+    expect(ended?.usage?.cost_usd).toBeCloseTo(0.0021, 10);
+  });
+
   it("records tool calls a run makes", async () => {
     h = new Harness(kind);
     const gateway = await h.gateway(gated([toolCall("Read", { path: "x.txt" }), reply("read")]));

@@ -19,6 +19,39 @@ export function isAbort(err: unknown, signal: AbortSignal): boolean {
   return signal.aborted || (err instanceof Error && err.name === "AbortError");
 }
 
+/**
+ * The most specific words a provider gave for refusing: a note from the model's host (OpenRouter's
+ * `metadata.raw`), else its error message, else the body itself, cut to a readable length.
+ */
+function explanation(body: string): string {
+  let said = body.trim();
+  try {
+    const parsed = JSON.parse(said) as {
+      error?: { message?: unknown; metadata?: { raw?: unknown } };
+    };
+    const raw = parsed?.error?.metadata?.raw;
+    const message = parsed?.error?.message;
+    if (typeof raw === "string" && raw.trim()) said = raw.trim();
+    else if (typeof message === "string" && message.trim()) said = message.trim();
+  } catch {
+    // Not JSON: the body is shown as it came.
+  }
+  return said.length > 300 ? `${said.slice(0, 300)}…` : said;
+}
+
+/** A refusal in words a person can act on, with what the provider said after it. */
+function refusal(label: string, status: number, said: string): string {
+  const tail = said ? ` It said: ${said}` : "";
+  if (status === 429) {
+    return `The ${label} model is busy right now (status 429, rate limited); try again shortly or pick another model.${tail}`;
+  }
+  if (status === 401 || status === 403) {
+    return `${label} turned down the saved key (status ${status}); check it under Settings › Model.${tail}`;
+  }
+  if (status === 402) return `${label} says the account is out of credit (status 402).${tail}`;
+  return `${label} could not answer (status ${status}).${tail}`;
+}
+
 export type Opened =
   | { ok: true; response: Response }
   | { ok: false; event: ErrorEvent | "aborted" };
@@ -43,10 +76,10 @@ export async function openStream(
     };
   }
   if (response.ok && response.body) return { ok: true, response };
-  const body = redact(await response.text().catch(() => ""), secret).slice(0, 500);
+  const body = redact(await response.text().catch(() => ""), secret);
   const event: ErrorEvent = {
     type: "error",
-    message: `${label} returned status ${response.status}${body ? `: ${body}` : ""}`,
+    message: refusal(label, response.status, explanation(body)),
     status: response.status,
     retryable: RETRYABLE_STATUS.has(response.status),
   };

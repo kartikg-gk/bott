@@ -219,6 +219,51 @@ describe("openai-compatible", () => {
     expect(end.entry.usage).toEqual({ input: 30, output: 12, cacheRead: 8, cacheWrite: 0 });
   });
 
+  it("words a refusal plainly, keeping the provider's own explanation", async () => {
+    const raw = "m is temporarily rate-limited by its host. Please retry shortly.";
+    const busy = JSON.stringify({
+      error: { message: "Provider returned error", code: 429, metadata: { raw } },
+    });
+    const events = await collect(make(fetchReturning(() => new Response(busy, { status: 429 }))));
+    const failed = events.find((e) => e.type === "error");
+    if (failed?.type !== "error") throw new Error("no error");
+    expect(failed.message).toBe(
+      `The openrouter model is busy right now (status 429, rate limited); try again shortly or pick another model. It said: ${raw}`,
+    );
+    expect(failed.retryable).toBe(true);
+
+    const refused = await collect(
+      make(fetchReturning(() => new Response('{"error":{"message":"No auth"}}', { status: 401 }))),
+    );
+    const denied = refused.find((e) => e.type === "error");
+    if (denied?.type !== "error") throw new Error("no error");
+    expect(denied.message).toBe(
+      "openrouter turned down the saved key (status 401); check it under Settings › Model. It said: No auth",
+    );
+
+    const odd = await collect(make(fetchReturning(() => new Response("oops", { status: 502 }))));
+    const other = odd.find((e) => e.type === "error");
+    if (other?.type !== "error") throw new Error("no error");
+    expect(other.message).toBe("openrouter could not answer (status 502). It said: oops");
+  });
+
+  it("passes on the price OpenRouter reports with the usage", async () => {
+    const stream =
+      'data: {"model":"m","choices":[{"delta":{"content":"hi"}}]}\n\n' +
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' +
+      'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"cost":0.00042}}\n\n' +
+      "data: [DONE]\n\n";
+    const end = (await collect(make(fetchReturning(() => sse(stream))))).at(-1);
+    if (end?.type !== "end") throw new Error("no end");
+    expect(end.entry.usage).toEqual({
+      input: 10,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: { total: 0.00042 },
+    });
+  });
+
   it("maps stop and length finish reasons and replays calls and results", async () => {
     let body: { messages: unknown[] } | undefined;
     const provider = make(async (_url, init) => {

@@ -136,6 +136,9 @@ export function openAICompatibleProvider(options: OpenAICompatibleOptions): Mode
             usage.output = Number(u.completion_tokens ?? 0);
             usage.cacheRead = Number(details.cached_tokens ?? 0);
             usage.cacheWrite = Number(details.cache_write_tokens ?? 0);
+            if (typeof u.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0) {
+              usage.cost = { total: u.cost };
+            }
           }
           const choice = ((chunk.choices as Json[] | undefined) ?? [])[0];
           if (!choice) continue;

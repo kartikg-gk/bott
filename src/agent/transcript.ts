@@ -9,6 +9,8 @@ export interface Usage {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** The price in US dollars, when the provider states it (OpenRouter does). */
+  cost?: { total: number };
 }
 
 export type StopReason = "end" | "tool_calls" | "length" | "error" | "aborted";
