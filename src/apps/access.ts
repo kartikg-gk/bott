@@ -104,7 +104,13 @@ export class BotApps {
     if (!parsed.success) return errorOutput(`Invalid arguments for ${tool}.`);
     try {
       return say(
-        await this.runner.run(tool, parsed.data as Record<string, unknown>, bot.name, signal),
+        await this.runner.run(
+          tool,
+          parsed.data as Record<string, unknown>,
+          bot.name,
+          signal,
+          bot.id,
+        ),
       );
     } catch (error) {
       return errorOutput(failure(owner, error));

@@ -10,6 +10,7 @@ import { gmail } from "./gmail.ts";
 import { granola } from "./granola.ts";
 import { AppError, type Fetch, HttpError } from "./http.ts";
 import { linear } from "./linear.ts";
+import { mailbox } from "./mailbox.ts";
 import { notion } from "./notion.ts";
 import { sheets } from "./sheets.ts";
 import { tasks } from "./tasks.ts";
@@ -37,6 +38,7 @@ const ORDER: App[] = [
   granola,
   tinyfish,
   bland,
+  mailbox,
   webSearch,
   webScrape,
   telegram,
@@ -105,12 +107,13 @@ export class AppRunner {
     args: Record<string, unknown>,
     botName?: string,
     signal?: AbortSignal,
+    botId?: string,
   ): Promise<string> {
     signal?.throwIfAborted();
     const owner = toolOwner(tool, this.apps);
     const app = owner ? this.apps[owner] : undefined;
     if (!app) throw new AppError("Unknown tool");
-    return this.within(app, (ctx) => app.run(ctx, tool, args), botName, signal);
+    return this.within(app, (ctx) => app.run({ ...ctx, botId }, tool, args), botName, signal);
   }
 
   /**

@@ -13,6 +13,8 @@ export interface AppContext {
   token(): Promise<string>;
   /** The bot making the call. */
   botName?: string | undefined;
+  /** The id of the bot making the call; stable when the bot is renamed. */
+  botId?: string | undefined;
   /** Extra services some apps need, keyed by name. */
   services: AppServices;
 }

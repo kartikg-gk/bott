@@ -6,6 +6,7 @@ import type { AttemptLimit, CredentialStore, FlowStore } from "./credentials.ts"
 import { linkCodes, MemoryAttempts } from "./credentials.ts";
 import { checkGranolaKey, granolaKeyValid } from "./granola.ts";
 import { AppError, type Fetch, HttpError, NetworkError } from "./http.ts";
+import { checkMailboxKey } from "./mailbox.ts";
 import {
   type Client,
   OAUTH_APPS,
@@ -57,6 +58,7 @@ export const KEY_APPS: Record<
   granola: { label: "Granola", valid: granolaKeyValid, check: checkGranolaKey },
   tinyfish: { label: "TinyFish", valid: providerKeyValid, check: checkTinyfishKey },
   bland: { label: "Bland AI", valid: providerKeyValid, check: checkBlandKey },
+  mailbox: { label: "MachineMail", valid: providerKeyValid, check: checkMailboxKey },
 };
 
 /** Who is asking: the signed-in account, its browser session, and a fresh check it still is. */
