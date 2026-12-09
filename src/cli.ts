@@ -52,7 +52,8 @@ const USAGE = [
   "Usage: bott <command>",
   "",
   "  init                 Write a local .env with a fresh token and key, and make the database",
-  "  run                  Serve the page and API on BOTT_HOST:BOTT_PORT",
+  "  run [--runner]       Serve the page and API on BOTT_HOST:BOTT_PORT; --runner also runs",
+  "                       scheduled work in the same process, for one machine",
   "  runner [--once]      Run scheduled jobs and wake-ups under a database lease",
   "  doctor               Check the settings and the database without changing them",
   "  task TEXT [--bot NAME] [--deadline S] [--json]  Run one task with a bot; - reads it piped in",
@@ -138,7 +139,7 @@ const STOPPING = () =>
   );
 
 async function run(io: Io, config: Config, args: string[]): Promise<number> {
-  parseArgs({ args, options: {} });
+  const { values } = parseArgs({ args, options: { runner: { type: "boolean" } } });
   let server: Server;
   try {
     server = await startServer(config, {
@@ -152,12 +153,18 @@ async function run(io: Io, config: Config, args: string[]): Promise<number> {
   let listening: Listening | undefined;
   let graceMs = 0;
   let closing = false;
+  let jobs: Promise<void> | undefined;
   const handler = async (request: Request) => (closing ? STOPPING() : server.handler(request));
   try {
     listening = await serveNode(handler, { host: config.host, port: config.port });
     const shown = config.host.includes(":") ? `[${config.host}]` : config.host;
     io.out(`Serving on http://${shown}:${listening.port}`);
-    io.out("Scheduled jobs run in a separate process: bott runner");
+    if (values.runner) {
+      // One machine: scheduled work shares this process and its server, as a lease holder.
+      jobs = scheduled(io, config, server, { once: false, announce: false });
+    } else {
+      io.out("Scheduled jobs run in a separate process: bott runner (or bott run --runner)");
+    }
     if (config.auth === "token") {
       // Messages queued before a restart start now instead of waiting for the next one.
       for (const gateway of await server.gateways()) await gateway.dispatch();
@@ -168,7 +175,9 @@ async function run(io: Io, config: Config, args: string[]): Promise<number> {
     listening.stop();
     graceMs = config.stopSeconds * 1000;
   } finally {
-    // Runs finish or end interrupted, and are written down, before the database closes.
+    // Scheduled runs and page runs finish or end interrupted, and are written down, before
+    // the database closes.
+    await jobs?.catch((error: unknown) => io.out(`Scheduled work stopped: ${String(error)}`));
     await server.close(graceMs);
     await listening?.close();
   }
@@ -206,6 +215,26 @@ async function runner(io: Io, config: Config, args: string[]): Promise<number> {
     ...(io.providers ? { providers: io.providers } : {}),
   });
   try {
+    await scheduled(io, config, server, { once: values.once ?? false, announce: true });
+  } finally {
+    await server.close();
+  }
+  if (io.signal?.aborted) io.out("Stopped");
+  return 0;
+}
+
+/**
+ * Runs every instance's jobs, wake-ups, app watchers and nightly passes on `server`, once or
+ * until `io.signal` stops it. `bott runner` and `bott run --runner` both use it; `announce`
+ * says the stop in the terminal when no server loop already does.
+ */
+async function scheduled(
+  io: Io,
+  config: Config,
+  server: Server,
+  opts: { once: boolean; announce: boolean },
+): Promise<void> {
+  {
     let told = false;
     // Asked again while running, so accounts made later are covered without a restart.
     const targets = async () => {
@@ -240,11 +269,11 @@ async function runner(io: Io, config: Config, args: string[]): Promise<number> {
       });
     };
     const sayStopping = () => stopping(io, config);
-    io.signal?.addEventListener("abort", sayStopping, { once: true });
+    if (opts.announce) io.signal?.addEventListener("abort", sayStopping, { once: true });
     try {
       await runRunners({
         targets,
-        once: values.once ?? false,
+        once: opts.once,
         graceMs: config.stopSeconds * 1000,
         retentionDays: config.retentionDays,
         ...(config.workers === undefined ? {} : { workers: config.workers }),
@@ -253,11 +282,7 @@ async function runner(io: Io, config: Config, args: string[]): Promise<number> {
     } finally {
       io.signal?.removeEventListener("abort", sayStopping);
     }
-  } finally {
-    await server.close();
   }
-  if (io.signal?.aborted) io.out("Stopped");
-  return 0;
 }
 
 async function db(io: Io, config: Config, args: string[]): Promise<number> {

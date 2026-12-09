@@ -221,6 +221,51 @@ describe("the command line", () => {
     await db.close();
   });
 
+  it("serves the page and runs due jobs in one process with run --runner", async () => {
+    const state = folder();
+    const env = { BOTT_STATE_DIR: state, BOTT_WEB_TOKEN: TOKEN, BOTT_PORT: "0" };
+    expect(await main(["init"], io(env).io)).toBe(0);
+    const db = new SqliteDatabase(join(state, "gateway.sqlite3"));
+    const store = await Store.open(db, readConfig(env).instance);
+    const chief = await store.chief();
+    const route = await store.conversation(WEB_CHAT, 1);
+    const job = await store.addJob({
+      chat: route.chat,
+      user: route.user,
+      actor: 1,
+      thread: route.thread,
+      bot: chief.id,
+      task: "say hello",
+      spec: "every:3600",
+      first: 1,
+    });
+    const stop = new AbortController();
+    const run = io(env, {
+      signal: stop.signal,
+      providers: () => gated([reply("hi from one process")]),
+    });
+    const finished = main(["run", "--runner"], run.io);
+    let address: string | undefined;
+    for (let tries = 0; tries < 200 && !address; tries++) {
+      address = /Serving on (http:\/\/\S+)/.exec(run.text())?.[1];
+      if (!address) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (!address) throw new Error(`the server did not start: ${run.text()}`);
+    expect(run.text()).not.toContain("separate process");
+    let done = await store.job(job);
+    for (let tries = 0; tries < 400 && done?.lastStatus !== "completed"; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      done = await store.job(job);
+    }
+    expect(done?.lastAnswer).toContain("hi from one process");
+    const health = await fetch(`${address}/health`);
+    expect(health.status).toBe(200);
+    stop.abort();
+    expect(await finished).toBe(0);
+    expect(run.lines.at(-1)).toBe("Stopped");
+    await db.close();
+  });
+
   it("runs one task with a bot and prints the answer and what it used", async () => {
     const state = folder();
     const env = { BOTT_STATE_DIR: state, BOTT_WEB_TOKEN: TOKEN };

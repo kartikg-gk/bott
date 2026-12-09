@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "vercel-build": "npm run build && node -e \"require('node:fs').cpSync('web','public',{recursive:true})\"",
-    "start": "node dist/src/bin.js run",
+    "start": "node dist/src/bin.js run --runner",
     "mem0:check": "tsx scripts/mem0-check.ts"
   },
   "devDependencies": {
