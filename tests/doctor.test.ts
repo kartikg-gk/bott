@@ -219,6 +219,21 @@ describe("bott doctor", () => {
     expect(run.text).toContain("ok    App clients for notion");
   });
 
+  it("knows the client settings of every app that takes its own OAuth client", async () => {
+    const run = await check({
+      ...tokenReady(),
+      BOTT_TASKS_CLIENT_ID: "id",
+      BOTT_TASKS_CLIENT_SECRET: "secret",
+      BOTT_DOCS_CLIENT_ID: "id",
+      BOTT_DOCS_CLIENT_SECRET: "secret",
+      BOTT_SHEETS_CLIENT_ID: "id",
+    });
+    expect(run.text).toContain("ok    App clients for tasks, docs");
+    expect(run.fixes).toEqual([
+      expect.stringMatching(/Set BOTT_SHEETS_CLIENT_SECRET to go with BOTT_SHEETS_CLIENT_ID/),
+    ]);
+  });
+
   it("checks Docker and its image for the docker executor", async () => {
     const env = { ...tokenReady(), BOTT_EXECUTOR: "docker" };
     const ready = await check(env, programs({ "docker version": found("29.0.1\n") }));

@@ -242,8 +242,26 @@ export async function doctor(io: DoctorIo): Promise<number> {
         "{{.Id}}",
         computer.dockerImage,
       ]);
-      if (image.status === 0) ok(`Image ${computer.dockerImage} is here`);
-      else note(`Image ${computer.dockerImage} is not pulled yet; the first bot waits for it`);
+      if (image.status === 0) {
+        ok(`Image ${computer.dockerImage} is here`);
+        const claude = probe("docker", [
+          "run",
+          "--rm",
+          "--entrypoint",
+          "sh",
+          computer.dockerImage,
+          "-c",
+          "command -v claude",
+        ]);
+        if (claude.status === 0) ok("Claude Code is on the bots' computers (claude_code tool)");
+        else
+          note(
+            "Claude Code is not in the image; for the claude_code tool run " +
+              "docker build -t bott-computer docker/computer and set BOTT_DOCKER_IMAGE=bott-computer",
+          );
+      } else {
+        note(`Image ${computer.dockerImage} is not pulled yet; the first bot waits for it`);
+      }
     } else {
       fix("Docker does not answer; start it or choose another BOTT_EXECUTOR");
     }
