@@ -9,7 +9,7 @@ import { savedSession } from "../../src/bots/profiles.ts";
 import type { Database } from "../../src/db/database.ts";
 import { BackgroundAgents, type Timer } from "../../src/runtime/agents.ts";
 import { type RuntimeConfig, SessionManager } from "../../src/runtime/sessions.ts";
-import { answerTeamCall, jobTools, teamTools } from "../../src/runtime/team.ts";
+import { answerTeamCall, jobTools, NO_RUNNER, teamTools } from "../../src/runtime/team.ts";
 import { Store } from "../../src/store/store.ts";
 import { type Backend, backends, database } from "../support/fakeD1.ts";
 import { MemorySink } from "../support/memorySink.ts";
@@ -229,6 +229,18 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     });
   });
 
+  it("schedule_job says plainly when a runner is there to run the job", async () => {
+    const { store, call } = await setup([]);
+    expect(await store.holdScheduler("runner-1", 60)).toBe(true);
+    expect((await call("schedule_job", { when: "every 1h", task: "check" })).text).toBe(
+      "Scheduled job 1.",
+    );
+    await store.releaseScheduler("runner-1");
+    expect((await call("schedule_job", { when: "every 1h", task: "again" })).text).toBe(
+      `Scheduled job 2. ${NO_RUNNER}`,
+    );
+  });
+
   it("schedule_job adds a job and list and cancel act on it", async () => {
     const { store, call } = await setup([]);
     const writer = await store.createBot({ name: "Writer", role: "Drafts text" });
@@ -237,7 +249,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       task: "check the news",
       bot_name: "Writer",
     });
-    expect(out).toEqual({ text: "Scheduled job 1.", isError: false });
+    expect(out).toEqual({ text: `Scheduled job 1. ${NO_RUNNER}`, isError: false });
     expect(await store.job(1)).toMatchObject({
       bot: writer.id,
       task: "check the news",
@@ -247,7 +259,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       status: "active",
     });
     expect((await call("schedule_job", { when: "daily 08:00", task: "brief" })).text).toBe(
-      "Scheduled job 2.",
+      `Scheduled job 2. ${NO_RUNNER}`,
     );
     expect((await store.job(2))?.bot).toBe((await store.chief()).id);
     expect((await call("schedule_job", { when: "sometime", task: "x" })).isError).toBe(true);
@@ -380,7 +392,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     for (const t of jobTools()) expect(offered).toContain(t.name);
     for (const t of teamTools()) expect(offered).not.toContain(t.name);
     expect((await call("schedule_job", { when: "every 1h", task: "chief job" })).text).toBe(
-      "Scheduled job 1.",
+      `Scheduled job 1. ${NO_RUNNER}`,
     );
     const ctx = { store, sessions, route: theirs, actor: 1, bot: writer };
     const ask = async (name: string, input: unknown) => {
@@ -389,7 +401,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       return { text: first?.type === "text" ? first.text : "", isError: out.isError === true };
     };
     expect(await ask("schedule_job", { when: "every 30m", task: "my job" })).toEqual({
-      text: "Scheduled job 2.",
+      text: `Scheduled job 2. ${NO_RUNNER}`,
       isError: false,
     });
     expect(await store.job(2)).toMatchObject({ bot: writer.id, chat: 2, task: "my job" });
@@ -398,7 +410,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     ).toEqual({ text: "A specialist may only schedule work for itself", isError: true });
     expect(
       (await ask("schedule_job", { when: "every 1h", task: "y", bot_name: "writer" })).text,
-    ).toBe("Scheduled job 3.");
+    ).toBe(`Scheduled job 3. ${NO_RUNNER}`);
     const listed = JSON.parse((await ask("list_scheduled_jobs", {})).text);
     expect(listed.map((j: { id: number }) => j.id)).toEqual([3, 2]);
     expect(await ask("cancel_scheduled_job", { job_id: 1 })).toEqual({

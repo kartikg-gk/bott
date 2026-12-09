@@ -450,3 +450,12 @@ export async function releaseScheduler(ctx: StoreContext, owner: string): Promis
     owner,
   ]);
 }
+
+/** Whether a runner holds this instance right now, so scheduled work will be picked up. */
+export async function schedulerLive(ctx: StoreContext): Promise<boolean> {
+  const rows = await ctx.db.query(
+    "SELECT 1 FROM scheduler_leases WHERE instance=? AND expires>? LIMIT 1",
+    [ctx.instance, ctx.clock()],
+  );
+  return rows.length > 0;
+}

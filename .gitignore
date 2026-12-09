@@ -9,3 +9,4 @@ coverage/
 
 !.env.example
 !tests/fixtures/*.sqlite3
+.vercel

@@ -182,6 +182,11 @@ export interface TeamContext {
 
 const JOB_TOOLS = new Set(["schedule_job", "list_scheduled_jobs", "cancel_scheduled_job"]);
 
+/** Told to the bot when a job is saved but no runner is working to run it. */
+export const NO_RUNNER =
+  "No runner is working right now, so it waits until one starts: whoever runs this server " +
+  "starts bott runner (or bott run --runner). Tell the person so.";
+
 /** The bot making the call, which is the chief unless the context names another. */
 async function caller({ store, bot }: TeamContext): Promise<Bot> {
   if (bot) return bot;
@@ -334,7 +339,10 @@ const HANDLERS: { [K in Name]: (ctx: TeamContext, args: Args[K]) => Promise<unkn
         first,
       }),
     );
-    return `Scheduled job ${id}.`;
+    // Without a runner the job only waits, so the bot can say so instead of promising it runs.
+    return (await store.schedulerLive())
+      ? `Scheduled job ${id}.`
+      : `Scheduled job ${id}. ${NO_RUNNER}`;
   },
   async list_scheduled_jobs(ctx) {
     const { store, actor } = ctx;

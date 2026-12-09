@@ -270,10 +270,16 @@ async function scheduled(
     };
     const sayStopping = () => stopping(io, config);
     if (opts.announce) io.signal?.addEventListener("abort", sayStopping, { once: true });
+    const heldElsewhere = new Set<string>();
     try {
       await runRunners({
         targets,
         once: opts.once,
+        onRefused: (instance) => {
+          if (heldElsewhere.has(instance)) return;
+          heldElsewhere.add(instance);
+          io.out(`Instance ${instance} is held by another runner; trying again every 30 s`);
+        },
         graceMs: config.stopSeconds * 1000,
         retentionDays: config.retentionDays,
         ...(config.workers === undefined ? {} : { workers: config.workers }),

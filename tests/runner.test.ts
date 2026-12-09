@@ -856,18 +856,32 @@ describe("covering several instances", () => {
     expect(second.sink.texts()[0]).toContain("second done");
   });
 
-  it("stops every runner and fails when one of them cannot run", async () => {
+  it("keeps running the others while one instance is held elsewhere, and takes it once free", async () => {
     const first = await instance("first", "first done");
-    const taken = await instance("taken", "never");
-    await new Lease(taken.db, "runner-taken", {
+    const taken = await instance("taken", "taken done");
+    const other = new Lease(taken.db, "runner-taken", {
       ttlSeconds: 600,
       clock: () => NOW * 1000,
-    }).acquire();
-    await expect(
-      runRunners({ targets: async () => [first, taken], poll: POLL, refresh: POLL }),
-    ).rejects.toThrow(
-      "Another runner holds this instance; stop it or wait for its hold to run out",
-    );
-    expect(await first.db.query("SELECT * FROM leases")).toEqual([]);
+    });
+    await other.acquire();
+    const refused: string[] = [];
+    const stop = new AbortController();
+    const done = runRunners({
+      targets: async () => [first, taken],
+      poll: POLL,
+      refresh: POLL,
+      signal: stop.signal,
+      onRefused: (instance) => refused.push(instance),
+    });
+    await until(async () => (await first.store.job(first.job))?.lastStatus === "completed");
+    await until(async () => refused.length > 0);
+    expect(refused[0]).toBe("taken");
+    expect((await taken.store.job(taken.job))?.lastStatus).not.toBe("completed");
+
+    // The other holder lets go: the instance is taken at the next refresh.
+    await other.release();
+    await until(async () => (await taken.store.job(taken.job))?.lastStatus === "completed");
+    stop.abort();
+    await done;
   });
 });

@@ -27,6 +27,14 @@ const TIDY_SECONDS = 3600;
 const NOTES_SECONDS = 300;
 
 const REFUSED = "Another runner holds this instance; stop it or wait for its hold to run out";
+
+/** Another runner holds the instance; covering it again later may succeed. */
+export class RunnerRefused extends Error {
+  constructor() {
+    super(REFUSED);
+  }
+}
+
 const TAKEN_OVER = "Another runner took this instance over after this one's hold ran out";
 
 /** Looks at connected apps for news and raises events; set where an account's apps are known. */
@@ -127,6 +135,8 @@ export interface RunnersOptions
   refresh?: number;
   /** Stops every runner; their running jobs end interrupted. */
   signal?: AbortSignal;
+  /** Told when an instance is held by another runner; it is tried again at the next refresh. */
+  onRefused?: (instance: string) => void;
 }
 
 /** How often the set of covered instances is looked at again, in seconds. */
@@ -150,7 +160,8 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
  * Keeps one runner going for each instance `targets` names. The list is read again every
  * `refresh` seconds: an instance that appears gets a runner without a restart, and one that is
  * gone has its runner stopped. With `once`, each instance listed at the start runs its due work
- * once. If any runner fails, all of them stop and the failure is thrown.
+ * once. An instance another runner holds is tried again at the next look, as a crashed holder's
+ * claim runs out; any other failure stops every runner and is thrown.
  */
 export async function runRunners(opts: RunnersOptions): Promise<void> {
   const shared = {
@@ -181,6 +192,10 @@ export async function runRunners(opts: RunnersOptions): Promise<void> {
       controller,
       done: runRunner({ ...target, ...settings, signal: controller.signal })
         .catch((error: unknown) => {
+          if (error instanceof RunnerRefused) {
+            opts.onRefused?.(target.instance);
+            return;
+          }
           failure ??= { error };
           stopAll.abort();
         })
@@ -257,11 +272,11 @@ class Runner {
 
   /** Takes the runner lease, then the scheduler row, then settles what was left unfinished. */
   async start(): Promise<void> {
-    if (!(await this.lease.acquire())) throw new Error(REFUSED);
+    if (!(await this.lease.acquire())) throw new RunnerRefused();
     let held = false;
     try {
       held = await this.store.holdScheduler(this.owner, this.ttl);
-      if (!held) throw new Error(REFUSED);
+      if (!held) throw new RunnerRefused();
       await this.store.recover();
     } catch (error) {
       if (held) await this.store.releaseScheduler(this.owner).catch(() => {});

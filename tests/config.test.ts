@@ -29,6 +29,10 @@ describe("reading the settings from the environment", () => {
     const hosted = { BOTT_HOSTED: "1", BOTT_INSTANCE: "a".repeat(32) };
     expect(readConfig(hosted).computer.executor).toBe("daytona");
     expect(readConfig({ ...hosted, BOTT_EXECUTOR: "local" }).computer.executor).toBe("local");
+    // Hosts that hand out a port through PORT are followed; BOTT_PORT still wins.
+    expect(config.port).toBe(8765);
+    expect(readConfig({ PORT: "3000" }).port).toBe(3000);
+    expect(readConfig({ PORT: "3000", BOTT_PORT: "9000" }).port).toBe(9000);
     expect(config.limits.requestsPerRun).toBe(100);
     expect(config.memory.enabled).toBe(false);
   });

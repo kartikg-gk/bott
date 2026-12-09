@@ -104,7 +104,11 @@ const OAUTH_APPS = [
 export const SETTINGS: Setting[] = [
   { name: "BOTT_HOSTED", about: "1 when serving as a hosted function; automatic on Vercel" },
   { name: "BOTT_HOST", about: "Address the local server listens on", example: "127.0.0.1" },
-  { name: "BOTT_PORT", about: "Port the local server listens on", example: "8765" },
+  {
+    name: "BOTT_PORT",
+    about: "Port the local server listens on; PORT, which many hosts set, when this is unset",
+    example: "8765",
+  },
   { name: "BOTT_STATE_DIR", about: "Folder for bot files, sessions and the local database" },
   { name: "BOTT_PROJECT_DIR", about: "The chief bot's working folder; <state>/workspace if unset" },
   { name: "BOTT_DATABASE", about: "SQLite file when D1 is not configured" },
@@ -385,7 +389,7 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
   return {
     hosted,
     host: text(env, "BOTT_HOST") ?? "127.0.0.1",
-    port: whole(env, "BOTT_PORT", 0, 65_535) ?? 8765,
+    port: whole(env, "BOTT_PORT", 0, 65_535) ?? whole(env, "PORT", 0, 65_535) ?? 8765,
     stateDir,
     projectDir: resolve(text(env, "BOTT_PROJECT_DIR") ?? join(stateDir, "workspace")),
     databasePath: resolve(text(env, "BOTT_DATABASE") ?? join(stateDir, "gateway.sqlite3")),

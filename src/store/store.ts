@@ -324,6 +324,11 @@ export class Store {
     return jobs.releaseScheduler(this.ctx, owner);
   }
 
+  /** Whether a runner holds this instance now, so scheduled work will run. */
+  schedulerLive() {
+    return jobs.schedulerLive(this.ctx);
+  }
+
   /**
    * Settles inbox items, tasks, delegations, approvals and (when no scheduler lease is live) jobs
    * that a stopped process left unfinished. Call only while holding the runner lease.
