@@ -73,7 +73,7 @@ describe("making a bot's computer", () => {
     let asked = 0;
     const ws = makeComputer(computerSettings({ executor: "daytona" }), {
       ...place,
-      daytonaKey: async () => {
+      accountKey: async () => {
         asked += 1;
         return null;
       },

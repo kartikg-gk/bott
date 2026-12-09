@@ -32,6 +32,7 @@
     "@llamaindex/liteparse": "^2.22.0",
     "@qdrant/js-client-rest": "^1.20.0",
     "better-sqlite3": "^13.2.0",
+    "e2b": "^2.67.1",
     "zod": "^4.6.7"
   },
   "overrides": {
@@ -39,11 +40,13 @@
       "better-sqlite3": "$better-sqlite3",
       "zod": "$zod"
     },
-    "undici": "^7.30.5",
     "ws": "^8.23.1",
     "tar": "^8.1.5",
     "openai": {
       "zod": "$zod"
+    },
+    "@qdrant/js-client-rest": {
+      "undici": "^7.30.5"
     }
   }
 }

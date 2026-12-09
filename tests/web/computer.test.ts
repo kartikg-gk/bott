@@ -104,7 +104,10 @@ describe.each(backends)("%s backend", (kind) => {
   it("saves, shows and removes the account's Daytona key, and gives bots a computer with it", async () => {
     const { call, session, checks, requests, run } = await setup();
     const alice = await session("alice");
-    expect(await (await call("/api/account/computer", alice)).json()).toEqual({ saved: false });
+    expect(await (await call("/api/account/computer", alice)).json()).toEqual({
+      saved: false,
+      provider: null,
+    });
 
     await run(alice, "list files");
     expect(requests.at(-1)?.tools.map((t) => t.name)).not.toContain("Bash");
@@ -115,7 +118,7 @@ describe.each(backends)("%s backend", (kind) => {
     });
     expect(put.status).toBe(200);
     const shown = await put.text();
-    expect(JSON.parse(shown)).toEqual({ saved: true });
+    expect(JSON.parse(shown)).toEqual({ saved: true, provider: "daytona" });
     expect(shown).not.toContain(DAYTONA_KEY);
     expect(checks).toEqual(["https://app.daytona.io/api/sandbox?limit=1"]);
 
@@ -123,8 +126,11 @@ describe.each(backends)("%s backend", (kind) => {
     expect(requests.at(-1)?.tools.map((t) => t.name)).toContain("Bash");
 
     const bob = await session("bob");
-    expect(await (await call("/api/account/computer", bob)).json()).toEqual({ saved: false });
+    expect(await (await call("/api/account/computer", bob)).json()).toEqual({
+      saved: false,
+      provider: null,
+    });
     const removed = await call("/api/account/computer", alice, { method: "DELETE" });
-    expect(await removed.json()).toEqual({ saved: false });
+    expect(await removed.json()).toEqual({ saved: false, provider: null });
   });
 });

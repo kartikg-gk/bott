@@ -13,7 +13,7 @@ function fakeDaytona() {
   const asked: { url: string; auth: string | null }[] = [];
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
-    const auth = request.headers.get("authorization");
+    const auth = request.headers.get("authorization") ?? request.headers.get("x-api-key");
     asked.push({ url: request.url, auth });
     if (auth?.includes("off")) throw new TypeError("fetch failed");
     if (auth?.includes("bad")) return new Response("{}", { status: 401 });
@@ -52,21 +52,43 @@ describe.each(backends)("%s backend", (kind: Backend) => {
 
   it("starts with no key", async () => {
     const { keys, account } = await fresh();
-    expect(await keys.settings(account)).toEqual({ saved: false });
+    expect(await keys.settings(account)).toEqual({ saved: false, provider: null });
     expect(await keys.load(account)).toBeNull();
   });
 
   it("checks a key with Daytona by listing one sandbox, then keeps it sealed", async () => {
     const { store, keys, account, daytona } = await fresh();
-    expect(await keys.save(account, { key: DAYTONA_KEY }, signedIn)).toEqual({ saved: true });
+    expect(await keys.save(account, { key: DAYTONA_KEY }, signedIn)).toEqual({
+      saved: true,
+      provider: "daytona",
+    });
     expect(daytona.asked).toEqual([
       { url: "https://app.daytona.io/api/sandbox?limit=1", auth: `Bearer ${DAYTONA_KEY}` },
     ]);
-    expect(await keys.load(account)).toBe(DAYTONA_KEY);
+    expect(await keys.load(account)).toEqual({ provider: "daytona", key: DAYTONA_KEY });
     const rows = await store.db.query("SELECT * FROM credentials");
     expect(JSON.stringify(rows)).not.toContain(DAYTONA_KEY);
-    expect(await keys.remove(account)).toEqual({ saved: false });
+    expect(await keys.remove(account)).toEqual({ saved: false, provider: null });
     expect(await keys.load(account)).toBeNull();
+  });
+
+  it("takes an E2B key instead, checked with E2B, and keeps only one provider's key", async () => {
+    const { keys, account, daytona } = await fresh();
+    await keys.save(account, { key: DAYTONA_KEY }, signedIn);
+    const e2bKey = "e2b_0123456789abcdef0123456789abcdef";
+    expect(await keys.save(account, { provider: "e2b", key: e2bKey }, signedIn)).toEqual({
+      saved: true,
+      provider: "e2b",
+    });
+    expect(daytona.asked.at(-1)).toEqual({
+      url: "https://api.e2b.app/v2/sandboxes?limit=1",
+      auth: e2bKey,
+    });
+    expect(await keys.load(account)).toEqual({ provider: "e2b", key: e2bKey });
+    expect(await keys.settings(account)).toEqual({ saved: true, provider: "e2b" });
+    expect(await status(keys.save(account, { provider: "modal", key: e2bKey }, signedIn))).toBe(
+      400,
+    );
   });
 
   it("refuses malformed, refused and unreachable keys, and a session that ended", async () => {

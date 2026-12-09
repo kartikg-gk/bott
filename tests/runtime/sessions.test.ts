@@ -13,6 +13,10 @@ import { THINKING_BUDGETS } from "../../src/agent/thinking.ts";
 import { emptyUsage, textOf } from "../../src/agent/transcript.ts";
 import { type Bot, botRoot } from "../../src/bots/bots.ts";
 import { rememberSession, savedSession } from "../../src/bots/profiles.ts";
+import { SANDBOX_ROOT } from "../../src/computers/daytona.ts";
+import { E2B_ROOT } from "../../src/computers/e2b.ts";
+import { makeComputer } from "../../src/computers/index.ts";
+import type { ComputerKey } from "../../src/computers/keys.ts";
 import { computerSettings } from "../../src/computers/settings.ts";
 import type { Database } from "../../src/db/database.ts";
 import { Lease } from "../../src/db/leases.ts";
@@ -189,7 +193,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     });
     const { factory, requests } = scripted("no computer yet", "now with one");
     const sessions = manager(factory);
-    let key: string | null = null;
+    let key: ComputerKey | null = null;
     sessions.computerKey = async () => key;
     const route = await store.conversation(1, 1);
     await sessions.prompt(route, "list files");
@@ -203,11 +207,37 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     const helper = await store.createBot({ name: "Helper", role: "r", temporary: true });
     expect(await sessions.removeBot(helper.id)).toBe(true);
 
-    key = "account-daytona-key";
+    key = { provider: "daytona", key: "account-daytona-key" };
     await sessions.prompt(route, "list files again");
     const after = requests[1]?.req;
     expect(after?.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["Bash", "Read"]));
     expect(after?.system).not.toContain("Settings › Bot computer");
+  });
+
+  it("gives bots the computer service their account's key is for, and follows a change", async () => {
+    const { store, config } = await setup(true, {
+      computer: computerSettings({ executor: "daytona" }),
+    });
+    const { factory } = scripted("one", "two");
+    const made: string[] = [];
+    const sessions = new SessionManager(config, store, factory, (settings, place) => {
+      made.push(settings.executor);
+      return makeComputer(settings, place);
+    });
+    managers.push(sessions);
+    let key: ComputerKey | null = { provider: "e2b", key: "account-e2b-key" };
+    sessions.computerKey = async () => key;
+    const route = await store.conversation(1, 1);
+    await sessions.prompt(route, "first");
+    expect(made).toEqual(["e2b"]);
+    expect(sessions.workspaceFor({ ...(await store.chief()), chief: true }).root).toBe(E2B_ROOT);
+
+    key = { provider: "daytona", key: "account-daytona-key" };
+    await sessions.prompt(route, "second");
+    expect(made.at(-1)).toBe("daytona");
+    expect(sessions.workspaceFor({ ...(await store.chief()), chief: true }).root).toBe(
+      SANDBOX_ROOT,
+    );
   });
 
   it("switching bot gives the route that bot's session", async () => {

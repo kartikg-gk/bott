@@ -2840,11 +2840,38 @@ async function settingsComputer(body) {
     );
     return;
   }
-  const key = h("input", {
-    type: "password",
-    autocomplete: "off",
-    placeholder: current.saved ? "Saved — enter a new one to replace it" : "Daytona API key",
-  });
+  const services = {
+    daytona: {
+      label: "Daytona",
+      hint: "Make a key at app.daytona.io under Keys. Daytona bills your account for what your bots use.",
+    },
+    e2b: {
+      label: "E2B",
+      hint:
+        "Make a key at e2b.dev under API Keys. The free plan starts with usage credit; " +
+        "sandboxes pause when idle and wake with their files.",
+    },
+  };
+  const savedLabel = current.provider ? services[current.provider].label : null;
+  const service = h(
+    "select",
+    null,
+    Object.entries(services).map(([id, s]) =>
+      h("option", { value: id, selected: (current.provider ?? "daytona") === id }, s.label),
+    ),
+  );
+  const hint = h("p", { class: "muted small", style: "margin:0" });
+  const key = h("input", { type: "password", autocomplete: "off" });
+  const shown = () => {
+    const chosen = services[service.value];
+    hint.textContent = chosen.hint;
+    key.placeholder =
+      current.saved && current.provider === service.value
+        ? "Saved — enter a new one to replace it"
+        : `${chosen.label} API key`;
+  };
+  service.addEventListener("change", shown);
+  shown();
   clear(
     body,
     h(
@@ -2857,23 +2884,24 @@ async function settingsComputer(body) {
         h(
           "p",
           { class: "lead" },
-          "Gives each of your bots a computer of its own on your Daytona account, for files, " +
-            "commands and code. Without a key your bots still chat and use apps, but cannot run anything.",
+          "Gives each of your bots a computer of its own on your Daytona or E2B account, for " +
+            "files, commands and code. Without a key your bots still chat and use apps, but cannot run anything.",
         ),
       ),
-      h("label", { class: "field" }, "Daytona API key", key),
       h(
-        "p",
-        { class: "muted small", style: "margin:0" },
-        "Make a key at app.daytona.io under Keys. Daytona bills your account for what your bots use.",
+        "div",
+        { class: "grid" },
+        h("label", { class: "field" }, "Service", service),
+        h("label", { class: "field" }, "API key", key),
       ),
+      hint,
       h(
         "div",
         { class: "row" },
         h(
           "span",
           { class: "grow muted small" },
-          current.saved ? "A Daytona key is saved." : "No Daytona key saved.",
+          savedLabel ? `A ${savedLabel} key is saved.` : "No key saved.",
         ),
         current.saved
           ? h(
@@ -2881,7 +2909,8 @@ async function settingsComputer(body) {
               {
                 class: "btn danger",
                 onclick: async () => {
-                  if (!confirm("Forget the Daytona key? Your bots lose their computers.")) return;
+                  if (!confirm(`Forget the ${savedLabel} key? Your bots lose their computers.`))
+                    return;
                   if (await attempt(() => send("DELETE", "/api/account/computer")))
                     showSettings("computer");
                 },
@@ -2895,7 +2924,12 @@ async function settingsComputer(body) {
             class: "btn accent",
             onclick: async () => {
               if (
-                await attempt(() => send("PUT", "/api/account/computer", { key: key.value.trim() }))
+                await attempt(() =>
+                  send("PUT", "/api/account/computer", {
+                    provider: service.value,
+                    key: key.value.trim(),
+                  }),
+                )
               )
                 showSettings("computer");
             },

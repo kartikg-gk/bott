@@ -256,6 +256,8 @@ describe("bott doctor", () => {
     const accounts = await check({ ...googleReady(), BOTT_EXECUTOR: "daytona" });
     expect(accounts.fixes.filter((f) => /DAYTONA/.test(f))).toEqual([]);
     expect(accounts.notes).toContainEqual(expect.stringMatching(/Settings › Bot computer/));
+    const e2b = await check({ ...tokenReady(), BOTT_EXECUTOR: "e2b" });
+    expect(e2b.fixes).toEqual([expect.stringMatching(/E2B_API_KEY/)]);
     const local = await check({
       ...tokenReady(),
       BOTT_EXECUTOR: "local",

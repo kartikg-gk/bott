@@ -1,12 +1,13 @@
 /**
- * The signed-in account's own Daytona key, which gives its bots computers of their own.
+ * The signed-in account's own Daytona or E2B key, which gives its bots computers of their own.
  *
- * - GET    /api/account/computer  -> { saved: boolean }
- * - PUT    /api/account/computer  { key } -> same shape; the key is checked with Daytona first.
- *     400 malformed or turned down, 401 signed out meanwhile, 429 too many checks, 502 Daytona
+ * - GET    /api/account/computer  -> { saved: boolean, provider: "daytona" | "e2b" | null }
+ * - PUT    /api/account/computer  { provider?: "daytona" | "e2b", key } -> same shape; the key is
+ *     checked with that service first (Daytona when provider is left out).
+ *     400 malformed or turned down, 401 signed out meanwhile, 429 too many checks, 502 service
  *     unreachable or failing.
- * - DELETE /api/account/computer  -> { saved: false }
- * Without a key, bots on Daytona computers get no file or command tools.
+ * - DELETE /api/account/computer  -> { saved: false, provider: null }
+ * Without a key, bots on sandbox computers get no file or command tools.
  */
 
 import type { Account } from "../../accounts/store.ts";

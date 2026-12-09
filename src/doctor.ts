@@ -265,14 +265,15 @@ export async function doctor(io: DoctorIo): Promise<number> {
     } else {
       fix("Docker does not answer; start it or choose another BOTT_EXECUTOR");
     }
-  } else if (computer.executor === "daytona") {
-    if (set("DAYTONA_API_KEY")) ok("DAYTONA_API_KEY is set");
+  } else if (computer.executor === "daytona" || computer.executor === "e2b") {
+    const variable = computer.executor === "daytona" ? "DAYTONA_API_KEY" : "E2B_API_KEY";
+    if (set(variable)) ok(`${variable} is set`);
     else if (config.auth === "google") {
       note(
-        "Each account brings its own Daytona key under Settings › Bot computer; " +
+        "Each account brings its own Daytona or E2B key under Settings › Bot computer; " +
           "bots in an account without one get no computer",
       );
-    } else fix("Set DAYTONA_API_KEY for the daytona executor");
+    } else fix(`Set ${variable} for the ${computer.executor} executor`);
   } else if (set("BOTT_SANDBOX_NETWORK")) {
     note("BOTT_SANDBOX_NETWORK has no effect while bots run commands on this machine");
   }

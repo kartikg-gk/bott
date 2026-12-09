@@ -2,6 +2,7 @@ import { localWorkspace, type Workspace } from "../agent/tools/workspace.ts";
 import type { Bot } from "../bots/bots.ts";
 import { daytonaComputer } from "./daytona.ts";
 import { dockerComputer } from "./docker.ts";
+import { e2bComputer } from "./e2b.ts";
 import { type ComputerSettings, computerName } from "./settings.ts";
 
 /** What a bot's computer is made from. */
@@ -12,8 +13,8 @@ export interface ComputerPlace {
   hostRoot: string;
   /** The bot's memory notes on this machine. */
   memoryDir: string;
-  /** The account's own Daytona key, looked up when a sandbox is first needed. */
-  daytonaKey?: () => Promise<string | null>;
+  /** The account's own key for its sandbox service, looked up when a sandbox is first needed. */
+  accountKey?: () => Promise<string | null>;
 }
 
 export type ComputerFactory = (settings: ComputerSettings, place: ComputerPlace) => Workspace;
@@ -40,7 +41,15 @@ export const makeComputer: ComputerFactory = (settings, place) => {
         target: settings.daytonaTarget,
         archiveMinutes: settings.daytonaArchiveMinutes,
         network: settings.sandboxNetwork,
-        ...(place.daytonaKey ? { apiKey: place.daytonaKey } : {}),
+        ...(place.accountKey ? { apiKey: place.accountKey } : {}),
+      });
+    case "e2b":
+      return e2bComputer({
+        name,
+        instance: place.instance,
+        memoryDir: place.memoryDir,
+        network: settings.sandboxNetwork,
+        ...(place.accountKey ? { apiKey: place.accountKey } : {}),
       });
     default:
       return { ...localWorkspace(place.hostRoot), memoryPath: place.memoryDir };

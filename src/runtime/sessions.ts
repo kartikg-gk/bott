@@ -42,6 +42,7 @@ import { ensureStarters } from "../bots/starters.ts";
 import type { UploadShelf } from "../bots/uploads.ts";
 import { type BotBrowser, browserTools } from "../browser/tools.ts";
 import { type ComputerFactory, makeComputer } from "../computers/index.ts";
+import type { ComputerKey, ComputerProvider } from "../computers/keys.ts";
 import { type ComputerSettings, computerName, computerSettings } from "../computers/settings.ts";
 import { Lease } from "../db/leases.ts";
 import { TurnLock } from "../lock.ts";
@@ -225,10 +226,12 @@ export class SessionManager {
   /** The account's bot secrets; without it bots cannot ask for or use any. */
   secrets: BotSecrets | undefined;
   /**
-   * The account's own Daytona key, for Daytona computers; set by whatever composes the server.
-   * Without it the server's DAYTONA_API_KEY is used.
+   * The account's own key for its bots' remote computers, and which service it is for; set by
+   * whatever composes the server. Without it the server's own key settings are used.
    */
-  computerKey: (() => Promise<string | null>) | undefined;
+  computerKey: (() => Promise<ComputerKey | null>) | undefined;
+  /** The service the account's key was last seen for; it decides which sandbox bots get. */
+  private chosen: ComputerProvider | null = null;
   /** How many progress notes each run has posted. */
   private readonly notices = new NoticeLimit();
 
@@ -247,12 +250,13 @@ export class SessionManager {
   workspaceFor(bot: Pick<Bot, "id" | "chief">): Workspace {
     let found = this.workspaces.get(bot.id);
     if (!found) {
-      found = this.computers(this.settings, {
+      const accountKey = this.computerKey;
+      found = this.computers(this.computerSettingsNow, {
         instance: this.store.ctx.instance,
         bot,
         hostRoot: workspaceDir(this.config.stateDir, this.config.projectDir, bot),
         memoryDir: join(botRoot(this.config.stateDir, bot), "memory"),
-        ...(this.computerKey ? { daytonaKey: this.computerKey } : {}),
+        ...(accountKey ? { accountKey: async () => (await accountKey())?.key ?? null } : {}),
       });
       this.workspaces.set(bot.id, found);
     }
@@ -261,6 +265,7 @@ export class SessionManager {
 
   /** The bot's computer, with its workspace folder made, so files can go in before a first run. */
   async preparedWorkspace(bot: Pick<Bot, "id" | "chief">): Promise<Workspace> {
+    await this.hasComputer();
     await mkdir(workspaceDir(this.config.stateDir, this.config.projectDir, bot), {
       recursive: true,
     });
@@ -274,6 +279,17 @@ export class SessionManager {
 
   private get settings(): ComputerSettings {
     return this.config.computer ?? computerSettings({});
+  }
+
+  /** Whether bots' computers are remote sandboxes, which an account's own key may choose. */
+  private get remote(): boolean {
+    const { executor } = this.settings;
+    return executor === "daytona" || executor === "e2b";
+  }
+
+  /** The settings bots' computers are made from: the account's chosen service, when it has one. */
+  private get computerSettingsNow(): ComputerSettings {
+    return this.remote && this.chosen ? { ...this.settings, executor: this.chosen } : this.settings;
   }
 
   /** Which calls touch the bot's notes or skills, as its computer sees them. */
@@ -294,17 +310,26 @@ export class SessionManager {
   }
 
   /**
-   * Whether bots can reach a computer: always, unless their computers are Daytona sandboxes on
-   * the account's own key and no key is saved yet.
+   * Whether bots can reach a computer: always, unless their computers are sandboxes on the
+   * account's own key and no key is saved yet. Learns which service the key is for on the way;
+   * when that changes, computers made for the other service are let go.
    */
   private async hasComputer(): Promise<boolean> {
-    if (this.settings.executor !== "daytona" || !this.computerKey) return true;
-    return (await this.computerKey()) !== null;
+    if (!this.remote || !this.computerKey) return true;
+    const found = await this.computerKey();
+    if (!found) return false;
+    if (found.provider !== this.chosen) {
+      const before = [...this.workspaces.values()];
+      this.workspaces.clear();
+      this.chosen = found.provider;
+      await Promise.allSettled(before.map((ws) => ws.stop()));
+    }
+    return true;
   }
 
   /** Copies a saved note into a sandbox, which keeps its own copy of the notes. */
   private async mirrorNote(bot: Pick<Bot, "id">, file: string, text: string): Promise<void> {
-    if (this.settings.executor !== "daytona" || !(await this.hasComputer())) return;
+    if (!this.remote || !(await this.hasComputer())) return;
     const ws = this.workspaces.get(bot.id);
     if (ws?.memoryPath) await ws.writeFile(`${ws.memoryPath}/${file}`, text);
   }
@@ -926,14 +951,15 @@ export class SessionManager {
       join(this.config.stateDir, "skills"),
       ensureStarters(this.config.stateDir),
     ]);
-    const ws = this.workspaceFor(bot);
+    // The account's key decides which service the computer is on, so it is read first.
     const computer = await this.hasComputer();
+    const ws = this.workspaceFor(bot);
     if (computer) await this.uploads?.fill(bot.id, ws);
     const sections = [systemAddition(bot, notesDir, ws.memoryPath)];
     if (!computer) {
       sections.push(
         "# Computer\nThis account has no computer for you yet, so you cannot read or write " +
-          "files or run commands. If a task needs one, tell the person they can add a Daytona " +
+          "files or run commands. If a task needs one, tell the person they can add a Daytona or E2B " +
           "key under Settings › Bot computer.",
       );
     }

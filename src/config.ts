@@ -170,7 +170,7 @@ export const SETTINGS: Setting[] = [
   {
     name: "BOTT_EXECUTOR",
     about:
-      "local, docker or daytona: where bots run commands; unset, daytona with a key or hosted, else docker",
+      "local, docker, daytona or e2b: where bots run commands; unset, daytona with a key or hosted, else docker",
   },
   { name: "BOTT_DOCKER_IMAGE", about: "Image for bot containers" },
   { name: "BOTT_DOCKER_MEMORY", about: "Memory cap for bot containers", example: "2g" },
@@ -179,6 +179,7 @@ export const SETTINGS: Setting[] = [
   { name: "BOTT_DAYTONA_ARCHIVE_MINUTES", about: "Idle minutes before a sandbox is archived" },
   { name: "BOTT_SANDBOX_NETWORK", about: "open or closed network for containers and sandboxes" },
   { name: "DAYTONA_API_KEY", about: "Daytona key, when the executor is daytona" },
+  { name: "E2B_API_KEY", about: "E2B key, when the executor is e2b" },
   { name: "BOTT_REQUESTS_PER_RUN", about: "Model requests one run may send", example: "100" },
   { name: "BOTT_REQUESTS_PER_DAY", about: "Model requests per UTC day", example: "1000" },
   { name: "BOTT_SPEND_MICROS_PER_RUN", about: "Spend cap per run, in millionths of a dollar" },
@@ -339,7 +340,7 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
   // no Docker and each account brings its own key; otherwise a local container. Running on this
   // machine's own shell has to be asked for.
   const executor =
-    choice(env, "BOTT_EXECUTOR", ["local", "docker", "daytona"] as const) ??
+    choice(env, "BOTT_EXECUTOR", ["local", "docker", "daytona", "e2b"] as const) ??
     (text(env, "DAYTONA_API_KEY") || hosted ? "daytona" : "docker");
   const network = choice(env, "BOTT_SANDBOX_NETWORK", ["open", "closed"] as const);
   const archive = whole(env, "BOTT_DAYTONA_ARCHIVE_MINUTES", 1, 525_600);

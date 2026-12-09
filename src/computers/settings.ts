@@ -4,7 +4,7 @@ import { z } from "zod";
 export const DEFAULT_IMAGE = "debian:bookworm-slim";
 
 const schema = z.object({
-  executor: z.enum(["local", "docker", "daytona"]).default("local"),
+  executor: z.enum(["local", "docker", "daytona", "e2b"]).default("local"),
   dockerImage: z
     .string()
     .min(1)
