@@ -34,6 +34,9 @@ describe("the hosted function", () => {
     expect(config.fluid).toBe(true);
     expect(config.functions["api/index.js"].maxDuration).toBe(300);
     expect(config.rewrites).toEqual([{ source: "/(.*)", destination: "/api/index" }]);
+    // The page's files are read from disk when the function starts, which the bundler cannot
+    // see on its own, so the function carries the web folder with it.
+    expect(config.functions["api/index.js"].includeFiles).toBe("web/**");
     const entry = readFileSync(join(ROOT, "api", "index.js"), "utf8");
     expect(entry).toContain("../dist/src/vercel.js");
     for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
