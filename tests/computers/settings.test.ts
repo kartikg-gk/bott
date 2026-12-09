@@ -68,4 +68,20 @@ describe("making a bot's computer", () => {
       memoryPath: SANDBOX_MEMORY,
     });
   });
+
+  it("gives a Daytona computer the account's own key, asked for when first needed", async () => {
+    let asked = 0;
+    const ws = makeComputer(computerSettings({ executor: "daytona" }), {
+      ...place,
+      daytonaKey: async () => {
+        asked += 1;
+        return null;
+      },
+    });
+    expect(asked).toBe(0);
+    await expect(
+      ws.run("true", { timeoutMs: 1000, env: {}, signal: new AbortController().signal }),
+    ).rejects.toThrow("Settings › Bot computer");
+    expect(asked).toBe(1);
+  });
 });

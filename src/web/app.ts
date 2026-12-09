@@ -19,6 +19,7 @@
  * - PUT  /api/account/model       { provider, model, key? } -> same shape as GET
  * - DELETE /api/account/keys/:provider -> same shape as GET
  * - /api/account/browser and /api/runs/:run/browser, see api/browser.ts
+ * - /api/account/computer, the account's Daytona key, see api/computer.ts
  * - /api/bots/:bot/secrets, see api/secrets.ts
  * - /api/bots/:bot/backup, see api/backup.ts
  * - GET  /api/setup               -> { ready, checks: [{ level: "ok" | "fix" | "note", text }] },
@@ -38,11 +39,13 @@ import { bearerAllowed } from "../accounts/localToken.ts";
 import type { AccountModels } from "../accounts/models.ts";
 import type { Account } from "../accounts/store.ts";
 import type { BrowserKeys } from "../browser/keys.ts";
+import type { ComputerKeys } from "../computers/keys.ts";
 import type { SetupStatus } from "../setupStatus.ts";
 import { backupRoutes } from "./api/backup.ts";
 import { botRoutes } from "./api/bots.ts";
 import { browserKeyRoutes, browserViewRoutes } from "./api/browser.ts";
 import { chatRoutes } from "./api/chat.ts";
+import { computerKeyRoutes } from "./api/computer.ts";
 import { jobRoutes } from "./api/jobs.ts";
 import { memoryRoutes } from "./api/memory.ts";
 import { noteRoutes } from "./api/notes.ts";
@@ -95,6 +98,8 @@ export interface GoogleAuth {
   models: AccountModels;
   /** The account's Browser Run key; bots get no browser when left out. */
   browser?: BrowserKeys;
+  /** The account's Daytona key, for bots' Daytona computers. */
+  computer?: ComputerKeys;
   gateway: (account: Account) => Promise<Gateway>;
 }
 
@@ -182,6 +187,7 @@ export function createApp(opts: AppOptions): (request: Request) => Promise<Respo
   const router = apiRouter();
   if (auth.mode === "google") accountRoutes(router, auth.models);
   if (auth.mode === "google" && auth.browser) browserKeyRoutes(router, auth.browser);
+  if (auth.mode === "google" && auth.computer) computerKeyRoutes(router, auth.computer);
   (opts.apps ?? NO_APPS).routes(router);
   const setupChecks = opts.setup;
   if (setupChecks) router.add("GET", "/api/setup", async () => fresh(await setupChecks()));

@@ -2420,6 +2420,7 @@ const SETTINGS = [
   ["model", "Model"],
   ["apps", "Apps"],
   ["browser", "Remote browser"],
+  ["computer", "Bot computer"],
   ["server", "Server"],
 ];
 
@@ -2452,9 +2453,13 @@ async function showSettings(section = "model") {
     ),
   );
   const draw =
-    { model: settingsModel, apps: settingsApps, browser: settingsBrowser, server: settingsServer }[
-      section
-    ] ?? settingsModel;
+    {
+      model: settingsModel,
+      apps: settingsApps,
+      browser: settingsBrowser,
+      computer: settingsComputer,
+      server: settingsServer,
+    }[section] ?? settingsModel;
   try {
     await draw(body);
   } catch (error) {
@@ -2812,6 +2817,87 @@ async function settingsBrowser(body) {
                 )
               )
                 showSettings("browser");
+            },
+          },
+          "Check and save",
+        ),
+      ),
+    ),
+  );
+}
+
+async function settingsComputer(body) {
+  const current = await get("/api/account/computer").catch(() => null);
+  if (!current) {
+    clear(
+      body,
+      h(
+        "div",
+        { class: "card stack" },
+        h("h2", null, "Bot computer"),
+        h("p", { class: "lead" }, "This server gives bots their computers itself."),
+      ),
+    );
+    return;
+  }
+  const key = h("input", {
+    type: "password",
+    autocomplete: "off",
+    placeholder: current.saved ? "Saved — enter a new one to replace it" : "Daytona API key",
+  });
+  clear(
+    body,
+    h(
+      "div",
+      { class: "card stack" },
+      h(
+        "div",
+        null,
+        h("h2", null, "Bot computer"),
+        h(
+          "p",
+          { class: "lead" },
+          "Gives each of your bots a computer of its own on your Daytona account, for files, " +
+            "commands and code. Without a key your bots still chat and use apps, but cannot run anything.",
+        ),
+      ),
+      h("label", { class: "field" }, "Daytona API key", key),
+      h(
+        "p",
+        { class: "muted small", style: "margin:0" },
+        "Make a key at app.daytona.io under Keys. Daytona bills your account for what your bots use.",
+      ),
+      h(
+        "div",
+        { class: "row" },
+        h(
+          "span",
+          { class: "grow muted small" },
+          current.saved ? "A Daytona key is saved." : "No Daytona key saved.",
+        ),
+        current.saved
+          ? h(
+              "button",
+              {
+                class: "btn danger",
+                onclick: async () => {
+                  if (!confirm("Forget the Daytona key? Your bots lose their computers.")) return;
+                  if (await attempt(() => send("DELETE", "/api/account/computer")))
+                    showSettings("computer");
+                },
+              },
+              "Forget",
+            )
+          : null,
+        h(
+          "button",
+          {
+            class: "btn accent",
+            onclick: async () => {
+              if (
+                await attempt(() => send("PUT", "/api/account/computer", { key: key.value.trim() }))
+              )
+                showSettings("computer");
             },
           },
           "Check and save",

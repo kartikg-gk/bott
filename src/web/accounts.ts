@@ -6,6 +6,7 @@ import type { BrowserKeys } from "../browser/keys.ts";
 import type { BrowserRegistry } from "../browser/registry.ts";
 import { BotBrowser } from "../browser/tools.ts";
 import type { ComputerFactory } from "../computers/index.ts";
+import type { ComputerKeys } from "../computers/keys.ts";
 import type { ComputerSettings } from "../computers/settings.ts";
 import type { Database } from "../db/database.ts";
 import { SqliteDatabase } from "../db/sqlite.ts";
@@ -45,6 +46,8 @@ export interface AccountGatewaysOptions {
   uploads?: UploadLimits;
   /** Web browsers for each account's bots, on the account's own Browser Run key. */
   browsers?: { registry: BrowserRegistry; keys: BrowserKeys };
+  /** Each account's own Daytona key, for bots' Daytona computers. */
+  computerKeys?: ComputerKeys;
 }
 
 /**
@@ -101,6 +104,11 @@ export class AccountGateways {
           const { registry, keys } = opts.browsers;
           const id = runtime.account.id;
           gateway.sessions.browser = new BotBrowser(registry, id, () => keys.load(id));
+        }
+        const computerKeys = opts.computerKeys;
+        if (computerKeys) {
+          const id = runtime.account.id;
+          gateway.sessions.computerKey = () => computerKeys.load(id);
         }
         return gateway;
       },

@@ -12,6 +12,8 @@ export interface ComputerPlace {
   hostRoot: string;
   /** The bot's memory notes on this machine. */
   memoryDir: string;
+  /** The account's own Daytona key, looked up when a sandbox is first needed. */
+  daytonaKey?: () => Promise<string | null>;
 }
 
 export type ComputerFactory = (settings: ComputerSettings, place: ComputerPlace) => Workspace;
@@ -38,6 +40,7 @@ export const makeComputer: ComputerFactory = (settings, place) => {
         target: settings.daytonaTarget,
         archiveMinutes: settings.daytonaArchiveMinutes,
         network: settings.sandboxNetwork,
+        ...(place.daytonaKey ? { apiKey: place.daytonaKey } : {}),
       });
     default:
       return { ...localWorkspace(place.hostRoot), memoryPath: place.memoryDir };

@@ -252,6 +252,10 @@ describe("bott doctor", () => {
   it("checks the Daytona key and where the network setting applies", async () => {
     const daytona = await check({ ...tokenReady(), BOTT_EXECUTOR: "daytona" });
     expect(daytona.fixes).toEqual([expect.stringMatching(/DAYTONA_API_KEY/)]);
+    // With Google sign-in each account can bring its own key, so a missing server key is a note.
+    const accounts = await check({ ...googleReady(), BOTT_EXECUTOR: "daytona" });
+    expect(accounts.fixes.filter((f) => /DAYTONA/.test(f))).toEqual([]);
+    expect(accounts.notes).toContainEqual(expect.stringMatching(/Settings › Bot computer/));
     const local = await check({
       ...tokenReady(),
       BOTT_EXECUTOR: "local",

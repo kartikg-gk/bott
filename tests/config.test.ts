@@ -25,6 +25,10 @@ describe("reading the settings from the environment", () => {
     expect(config.computer.executor).toBe("docker");
     expect(readConfig({ DAYTONA_API_KEY: "dk" }).computer.executor).toBe("daytona");
     expect(readConfig({ BOTT_EXECUTOR: "local" }).computer.executor).toBe("local");
+    // A hosted function has no Docker, so its bots use Daytona on each account's own key.
+    const hosted = { BOTT_HOSTED: "1", BOTT_INSTANCE: "a".repeat(32) };
+    expect(readConfig(hosted).computer.executor).toBe("daytona");
+    expect(readConfig({ ...hosted, BOTT_EXECUTOR: "local" }).computer.executor).toBe("local");
     expect(config.limits.requestsPerRun).toBe(100);
     expect(config.memory.enabled).toBe(false);
   });

@@ -18,6 +18,7 @@ import { AppConnections } from "./apps/connections.ts";
 import type { Fetch } from "./apps/http.ts";
 import { BrowserKeys } from "./browser/keys.ts";
 import { BrowserRegistry } from "./browser/registry.ts";
+import { ComputerKeys } from "./computers/keys.ts";
 import { type Config, ConfigError, type Env, PROVIDER_KEYS } from "./config.ts";
 import { createDatabase, D1_VARIABLES, type Database } from "./db/database.ts";
 import { ensureSchema } from "./db/schema.ts";
@@ -205,6 +206,10 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
     const apps = connectedApps(connections, composio);
     const browser = new BrowserKeys(store, opts.fetch ? { fetch: opts.fetch as typeof fetch } : {});
     const browsers = new BrowserRegistry();
+    const computerKeys = new ComputerKeys(store, {
+      ...(opts.fetch ? { fetch: opts.fetch as typeof fetch } : {}),
+      ...(env.DAYTONA_API_URL?.trim() ? { apiUrl: env.DAYTONA_API_URL.trim() } : {}),
+    });
     const built = new AccountGateways({
       store,
       login,
@@ -224,6 +229,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
       memory: memory(config, env),
       uploads: config.uploads,
       browsers: { registry: browsers, keys: browser },
+      computerKeys,
     });
     gateways = built;
     const models = new AccountModels(store, {
@@ -236,6 +242,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
         login,
         models,
         browser,
+        computer: computerKeys,
         gateway: (account) => built.gateway(account),
       },
       proxySecret: config.proxySecret,

@@ -224,6 +224,11 @@ export class SessionManager {
   uploads: UploadShelf | undefined;
   /** The account's bot secrets; without it bots cannot ask for or use any. */
   secrets: BotSecrets | undefined;
+  /**
+   * The account's own Daytona key, for Daytona computers; set by whatever composes the server.
+   * Without it the server's DAYTONA_API_KEY is used.
+   */
+  computerKey: (() => Promise<string | null>) | undefined;
   /** How many progress notes each run has posted. */
   private readonly notices = new NoticeLimit();
 
@@ -247,6 +252,7 @@ export class SessionManager {
         bot,
         hostRoot: workspaceDir(this.config.stateDir, this.config.projectDir, bot),
         memoryDir: join(botRoot(this.config.stateDir, bot), "memory"),
+        ...(this.computerKey ? { daytonaKey: this.computerKey } : {}),
       });
       this.workspaces.set(bot.id, found);
     }
@@ -287,9 +293,18 @@ export class SessionManager {
     });
   }
 
+  /**
+   * Whether bots can reach a computer: always, unless their computers are Daytona sandboxes on
+   * the account's own key and no key is saved yet.
+   */
+  private async hasComputer(): Promise<boolean> {
+    if (this.settings.executor !== "daytona" || !this.computerKey) return true;
+    return (await this.computerKey()) !== null;
+  }
+
   /** Copies a saved note into a sandbox, which keeps its own copy of the notes. */
   private async mirrorNote(bot: Pick<Bot, "id">, file: string, text: string): Promise<void> {
-    if (this.settings.executor !== "daytona") return;
+    if (this.settings.executor !== "daytona" || !(await this.hasComputer())) return;
     const ws = this.workspaces.get(bot.id);
     if (ws?.memoryPath) await ws.writeFile(`${ws.memoryPath}/${file}`, text);
   }
@@ -326,7 +341,8 @@ export class SessionManager {
 
   private async dropComputer(bot: Pick<Bot, "id" | "chief">): Promise<void> {
     this.restartIdle(bot.id);
-    await this.workspaceFor(bot).remove();
+    // Without the account's key there is no sandbox to remove.
+    if (await this.hasComputer()) await this.workspaceFor(bot).remove();
     this.workspaces.delete(bot.id);
   }
 
@@ -911,8 +927,16 @@ export class SessionManager {
       ensureStarters(this.config.stateDir),
     ]);
     const ws = this.workspaceFor(bot);
-    await this.uploads?.fill(bot.id, ws);
+    const computer = await this.hasComputer();
+    if (computer) await this.uploads?.fill(bot.id, ws);
     const sections = [systemAddition(bot, notesDir, ws.memoryPath)];
+    if (!computer) {
+      sections.push(
+        "# Computer\nThis account has no computer for you yet, so you cannot read or write " +
+          "files or run commands. If a task needs one, tell the person they can add a Daytona " +
+          "key under Settings › Bot computer.",
+      );
+    }
     const style = STYLES[settings.style as keyof typeof STYLES] ?? "";
     const voice = settings.style === "custom" ? settings.voice : "";
     sections.push(["# Speaking style", style, voice].filter(Boolean).join("\n"));
@@ -920,7 +944,7 @@ export class SessionManager {
     const system = buildSystem({ base: BASE, instructions: sections.join("\n\n"), skills });
     const vault = this.secrets;
     const granted = vault ? () => vault.env(bot.id) : undefined;
-    const tools = [...fileTools(ws), shellTool(ws, granted)];
+    const tools = computer ? [...fileTools(ws), shellTool(ws, granted)] : [];
     // Claude Code runs only on a container of the bot's own, where the person can sign it in.
     if (this.settings.executor === "docker") {
       const container = computerName(this.store.ctx.instance, bot.id);

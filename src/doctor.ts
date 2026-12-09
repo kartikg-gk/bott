@@ -267,7 +267,12 @@ export async function doctor(io: DoctorIo): Promise<number> {
     }
   } else if (computer.executor === "daytona") {
     if (set("DAYTONA_API_KEY")) ok("DAYTONA_API_KEY is set");
-    else fix("Set DAYTONA_API_KEY for the daytona executor");
+    else if (config.auth === "google") {
+      note(
+        "Each account brings its own Daytona key under Settings › Bot computer; " +
+          "bots in an account without one get no computer",
+      );
+    } else fix("Set DAYTONA_API_KEY for the daytona executor");
   } else if (set("BOTT_SANDBOX_NETWORK")) {
     note("BOTT_SANDBOX_NETWORK has no effect while bots run commands on this machine");
   }

@@ -36,8 +36,11 @@ export interface DaytonaOptions {
   archiveMinutes: number;
   /** Whether the sandbox may reach the network. */
   network: "open" | "closed";
-  /** Defaults to DAYTONA_API_KEY. */
-  apiKey?: string;
+  /**
+   * The key, or how to get the account's own when the sandbox is first needed. Defaults to
+   * DAYTONA_API_KEY.
+   */
+  apiKey?: string | (() => Promise<string | null>);
   /** Defaults to the service's own address, or DAYTONA_API_URL. */
   apiUrl?: string;
 }
@@ -69,7 +72,17 @@ export function daytonaComputer(opts: DaytonaOptions): Workspace {
   }
 
   async function connect(withoutKey: string): Promise<{ api: Sdk; daytona: Daytona }> {
-    const apiKey = opts.apiKey ?? process.env.DAYTONA_API_KEY;
+    let apiKey: string | null | undefined;
+    if (typeof opts.apiKey === "function") {
+      apiKey = await opts.apiKey();
+      if (!apiKey) {
+        throw new ComputerError(
+          `No Daytona key is saved for this account; add one under Settings › Bot computer, so ${withoutKey}`,
+        );
+      }
+    } else {
+      apiKey = opts.apiKey ?? process.env.DAYTONA_API_KEY;
+    }
     if (!apiKey) throw new ComputerError(`DAYTONA_API_KEY is not set, so ${withoutKey}`);
     const api = await sdk();
     client ??= new api.Daytona({

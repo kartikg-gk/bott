@@ -39,7 +39,9 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function computer(overrides: { apiKey?: string; network?: "open" | "closed" } = {}) {
+function computer(
+  overrides: { apiKey?: string | (() => Promise<string | null>); network?: "open" | "closed" } = {},
+) {
   const ws = daytonaComputer({
     name: "bott-bot-main-abc",
     instance: "main",
@@ -78,6 +80,24 @@ describe("daytona computer", () => {
     } finally {
       if (saved !== undefined) process.env.DAYTONA_API_KEY = saved;
     }
+  });
+
+  it("asks the account for its own key, and says where to add one when there is none", async () => {
+    const ws = computer({ apiKey: async () => null });
+    await expect(ws.run("x", opts())).rejects.toThrow(
+      "No Daytona key is saved for this account; add one under Settings › Bot computer, so the bot's sandbox cannot be reached",
+    );
+    expect(fake.seen).toEqual([]);
+    let asked = 0;
+    const keyed = computer({
+      apiKey: async () => {
+        asked += 1;
+        return "account-key";
+      },
+    });
+    await keyed.run("true", opts()).catch(() => {});
+    expect(asked).toBe(1);
+    expect(fake.seen.length).toBeGreaterThan(0);
   });
 
   it("creates a sandbox on first use, copies the notes up and runs there", async () => {

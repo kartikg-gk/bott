@@ -166,7 +166,7 @@ export const SETTINGS: Setting[] = [
   {
     name: "BOTT_EXECUTOR",
     about:
-      "local, docker or daytona: where bots run commands; unset, daytona with a key, else docker",
+      "local, docker or daytona: where bots run commands; unset, daytona with a key or hosted, else docker",
   },
   { name: "BOTT_DOCKER_IMAGE", about: "Image for bot containers" },
   { name: "BOTT_DOCKER_MEMORY", about: "Memory cap for bot containers", example: "2g" },
@@ -331,11 +331,12 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
     originText === undefined ? null : checked("BOTT_ORIGIN", () => canonicalOrigin(originText));
 
   const provider = choice(env, "BOTT_PROVIDER", Object.keys(PROVIDERS)) ?? null;
-  // Unset, bots get a remote sandbox when a Daytona key is there and a local container when
-  // not; running on this machine's own shell has to be asked for.
+  // Unset, bots get a remote sandbox when a Daytona key is there, or when hosted, where there is
+  // no Docker and each account brings its own key; otherwise a local container. Running on this
+  // machine's own shell has to be asked for.
   const executor =
     choice(env, "BOTT_EXECUTOR", ["local", "docker", "daytona"] as const) ??
-    (text(env, "DAYTONA_API_KEY") ? "daytona" : "docker");
+    (text(env, "DAYTONA_API_KEY") || hosted ? "daytona" : "docker");
   const network = choice(env, "BOTT_SANDBOX_NETWORK", ["open", "closed"] as const);
   const archive = whole(env, "BOTT_DAYTONA_ARCHIVE_MINUTES", 1, 525_600);
   const computer = checked("Computer settings", () =>
