@@ -15,6 +15,8 @@ const ISSUERS = new Set(["https://accounts.google.com", "accounts.google.com"]);
 const REQUIRED_CLAIMS = ["sub", "iss", "aud", "exp", "iat", "nonce", "email"];
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const TIMEOUT_MS = 10_000;
+/** How far this machine's clock may run behind Google's when a token's start time is checked. */
+const CLOCK_LEEWAY_SECONDS = 30;
 const TOKEN_LENGTH = 43;
 
 /**
@@ -242,9 +244,11 @@ export class GoogleLogin {
     }
     const now = this.clock();
     const { exp, iat, nbf, iss, aud } = claims;
+    // Google stamps times by its own clock; a machine running slightly behind still signs in.
+    const ahead = now + CLOCK_LEEWAY_SECONDS;
     if (typeof exp !== "number" || exp <= now) throw new Error("Google token has expired");
-    if (typeof iat !== "number" || iat > now) throw new Error("Google token is not yet valid");
-    if (nbf !== undefined && (typeof nbf !== "number" || nbf > now)) {
+    if (typeof iat !== "number" || iat > ahead) throw new Error("Google token is not yet valid");
+    if (nbf !== undefined && (typeof nbf !== "number" || nbf > ahead)) {
       throw new Error("Google token is not yet valid");
     }
     if (typeof iss !== "string" || !ISSUERS.has(iss)) throw new Error("Google token issuer");

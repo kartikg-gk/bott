@@ -320,6 +320,17 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(browser.cookies.has(SESSION_COOKIE)).toBe(false);
   });
 
+  it("signs in when this machine's clock runs a little behind Google's", async () => {
+    const made = await fresh();
+    const browser = new Browser();
+    // Google stamped the token a few seconds after what this machine reads as now.
+    const callback = await begin(made, browser, "skewed", "alice@example.test", {
+      iat: NOW + 5,
+      nbf: NOW + 5,
+    });
+    expect((await made.login.callback(browser.request(callback))).status).toBe(302);
+  });
+
   it("accepts an audience list naming this client with an authorized party", async () => {
     const made = await fresh();
     const browser = new Browser();
