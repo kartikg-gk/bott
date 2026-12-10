@@ -294,7 +294,7 @@ function route() {
   $("shell")?.classList.remove("menu-open");
   if (view === "jobs") return showJobs();
   if (view === "settings") return showSettings(id);
-  if (view === "bot" && botById(id)) return showBot(id, tab ?? "memory");
+  if (view === "bot" && botById(id)) return showBot(id, tab && shown([tab]) ? tab : "memory");
   const bot = botById(id) ?? botById(state.botId) ?? leadBot();
   if (bot) return showChat(bot.id);
   return showSettings();
@@ -695,14 +695,17 @@ async function loadChat(botId) {
     get(`/api/runs?bot=${encodeURIComponent(botId)}`).catch(() => []),
     get("/api/approvals").catch(() => []),
   ]);
-  if (!state.model) state.model = await get("/api/account/model").catch(() => null);
+  // Each Google account picks its own model; a token server takes it from its settings.
+  if (!state.model && auth.mode === "google") {
+    state.model = await get("/api/account/model").catch(() => null);
+  }
   chat.entries = history.map((message) =>
     message.role === "user"
       ? { kind: "user", text: message.text }
       : { kind: "answer", text: message.text },
   );
   chat.loaded = true;
-  if (history.length === 0) {
+  if (history.length === 0 && (auth.mode !== "google" || state.model?.model)) {
     const greeting = await send("POST", `/api/bots/${botId}/greeting`).catch(() => null);
     if (greeting?.text) chat.entries.push({ kind: "answer", text: greeting.text });
   }
@@ -1373,6 +1376,10 @@ async function drawWorkspace() {
 
 // ---------- bot profile ----------
 
+/** Parts that belong to a Google account; a server opened with a token has none of them. */
+const ACCOUNT_ONLY = new Set(["apps", "secrets", "model", "browser", "computer"]);
+const shown = ([id]) => auth.mode === "google" || !ACCOUNT_ONLY.has(id);
+
 const BOT_TABS = [
   ["memory", "Memory"],
   ["profile", "Profile"],
@@ -1405,7 +1412,7 @@ async function showBot(botId, tab) {
         h(
           "nav",
           { class: "tabs", "aria-label": "Bot sections" },
-          BOT_TABS.map(([id, label]) =>
+          BOT_TABS.filter(shown).map(([id, label]) =>
             h(
               "button",
               {
@@ -2424,7 +2431,8 @@ const SETTINGS = [
   ["server", "Server"],
 ];
 
-async function showSettings(section = "model") {
+async function showSettings(asked) {
+  const section = shown([asked ?? "model"]) ? (asked ?? "model") : "server";
   state.view = "settings";
   drawSide();
   const body = h("div", { class: "page-inner" }, h("p", { class: "muted" }, "Loading…"));
@@ -2440,7 +2448,7 @@ async function showSettings(section = "model") {
         h(
           "nav",
           { class: "tabs", "aria-label": "Settings sections" },
-          SETTINGS.map(([id, label]) =>
+          SETTINGS.filter(shown).map(([id, label]) =>
             h(
               "button",
               { class: section === id ? "on" : "", onclick: () => go(`#/settings/${id}`) },

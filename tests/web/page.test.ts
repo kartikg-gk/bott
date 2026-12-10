@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/web/app.ts";
-import { loadInterface } from "../../src/web/page.ts";
+import { loadInterface, version } from "../../src/web/page.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -40,6 +40,17 @@ describe("the interface files", () => {
     expect(ui?.assets.has("/icon.svg")).toBe(false);
   });
 
+  it("names each file with a digest of its text, so a changed file is fetched again", () => {
+    const page = '<script src="/app.js"></script><link href="/app.css">';
+    const first = loadInterface(folder({ "index.html": page, "app.js": "one()" }));
+    const second = loadInterface(folder({ "index.html": page, "app.js": "two()" }));
+    expect(first?.page).toContain(`"/app.js?v=${version("one()")}"`);
+    expect(second?.page).toContain(`"/app.js?v=${version("two()")}"`);
+    expect(version("one()")).not.toBe(version("two()"));
+    // A file that is not there is left as the page names it.
+    expect(first?.page).toContain('href="/app.css"');
+  });
+
   it("is absent when the folder has no page", () => {
     expect(loadInterface(folder({ "app.js": "x" }))).toBeNull();
     expect(loadInterface(null)).toBeNull();
@@ -47,7 +58,8 @@ describe("the interface files", () => {
 
   it("finds the project's own page", () => {
     const ui = loadInterface();
-    expect(ui?.page).toContain('<script type="module" src="/app.js"></script>');
+    expect(ui?.page).toMatch(/<script type="module" src="\/app\.js\?v=[0-9a-f]{12}"><\/script>/);
+    expect(ui?.page).toMatch(/href="\/app\.css\?v=[0-9a-f]{12}"/);
     expect([...(ui?.assets.keys() ?? [])].sort()).toEqual(["/app.css", "/app.js", "/icon.svg"]);
   });
 

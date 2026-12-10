@@ -4,6 +4,7 @@
  * hold no data: everything the page shows comes from /api after sign-in.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,9 +43,21 @@ function webFolder(): string | null {
 export function loadInterface(folder: string | null = webFolder()): Interface | null {
   if (!folder || !existsSync(join(folder, "index.html"))) return null;
   const assets = new Map<string, Asset>();
+  let page = readFileSync(join(folder, "index.html"), "utf8");
   for (const [name, type] of Object.entries(FILES)) {
     const path = join(folder, name);
-    if (existsSync(path)) assets.set(`/${name}`, { type, body: readFileSync(path, "utf8") });
+    if (!existsSync(path)) continue;
+    const body = readFileSync(path, "utf8");
+    assets.set(`/${name}`, { type, body });
+    page = page.split(`"/${name}"`).join(`"/${name}?v=${version(body)}"`);
   }
-  return { page: readFileSync(join(folder, "index.html"), "utf8"), assets };
+  return { page, assets };
+}
+
+/**
+ * A short digest of a file's text. The page names each file with it, so a browser that kept an
+ * older copy fetches the new one as soon as the file changes.
+ */
+export function version(body: string): string {
+  return createHash("sha256").update(body).digest("hex").slice(0, 12);
 }
