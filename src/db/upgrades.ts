@@ -318,6 +318,12 @@ const runContext: Upgrade = {
   ],
 };
 
+/** A reply keeps the steps and approvals of the run that wrote it, as JSON, for the chat to show. */
+const replyDetails: Upgrade = {
+  reaches: 22,
+  statements: (file) => addColumn(file, "bot_chat", "details", "TEXT"),
+};
+
 /** Every step, oldest first. The last one reaches the schema this build writes. */
 export const UPGRADES: readonly Upgrade[] = [
   routes,
@@ -338,6 +344,7 @@ export const UPGRADES: readonly Upgrade[] = [
   hostedFiles,
   leases,
   runContext,
+  replyDetails,
 ];
 
 /** The oldest schema version a file can be at and still be brought up to date here. */

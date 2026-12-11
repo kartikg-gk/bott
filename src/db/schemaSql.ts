@@ -63,7 +63,7 @@ CREATE TABLE bot_profiles(instance TEXT,bot TEXT,style TEXT NOT NULL,
 CREATE TABLE bot_sessions(instance TEXT,bot TEXT,session_file TEXT,
                     PRIMARY KEY(instance,bot));
 CREATE TABLE bot_chat(id INTEGER PRIMARY KEY,instance TEXT NOT NULL,
-                    bot TEXT NOT NULL,role TEXT NOT NULL,text TEXT NOT NULL);
+                    bot TEXT NOT NULL,role TEXT NOT NULL,text TEXT NOT NULL, details TEXT);
 CREATE TABLE scheduler_leases(instance TEXT PRIMARY KEY, owner TEXT NOT NULL,
                     heartbeat REAL NOT NULL, expires REAL NOT NULL, version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE web_bot_routes(instance TEXT NOT NULL, actor INTEGER NOT NULL,

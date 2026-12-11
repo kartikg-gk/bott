@@ -98,11 +98,13 @@ describe("the command line", () => {
       BOTT_PROVIDER: "openai",
       BOTT_MODEL: "m",
       OPENAI_API_KEY: "sk-test",
+      // Bots' computers default to Docker; this machine's Docker must not decide the outcome.
+      BOTT_EXECUTOR: "local",
     };
     expect(await main(["init"], io(ready).io)).toBe(0);
     const checked = io(ready);
     expect(await main(["doctor"], checked.io)).toBe(0);
-    expect(checked.text()).toMatch(/SQLite: answers, schema gateway-21/);
+    expect(checked.text()).toMatch(/SQLite: answers, schema gateway-22/);
   });
 
   it("serves the page until it is told to stop", async () => {
@@ -403,7 +405,7 @@ describe("the command line", () => {
     const found = io({ BOTT_STATE_DIR: state });
     expect(await main(["db", "check"], found.io)).toBe(0);
     expect(found.text()).toBe(
-      "SQLite answers; it holds schema gateway-21, and this build expects gateway-21",
+      "SQLite answers; it holds schema gateway-22, and this build expects gateway-22",
     );
   });
 

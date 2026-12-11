@@ -189,7 +189,7 @@ describe.each(backends)("into a %s target", (kind) => {
     raw.close();
     await expect(
       importLocal({ source, instance: INSTANCE, stateDir, target: target(), out: quiet }),
-    ).rejects.toThrow(/schema 3, older than the 21/);
+    ).rejects.toThrow(/schema 3, older than the 22/);
     await expect(
       importLocal({
         source: join(stateDir, "missing.sqlite3"),
@@ -214,7 +214,7 @@ describe.each(backends)("into a %s target", (kind) => {
     await checkDatabase(db, (line) => lines.push(line));
     const backend = kind === "d1" ? "D1" : "SQLite";
     expect(lines).toEqual([
-      `${backend} answers; it holds no schema, and this build expects gateway-21`,
+      `${backend} answers; it holds no schema, and this build expects gateway-22`,
     ]);
     expect(await db.query("SELECT name FROM sqlite_master WHERE name='schema_migrations'")).toEqual(
       [],
@@ -223,7 +223,7 @@ describe.each(backends)("into a %s target", (kind) => {
     lines.length = 0;
     await checkDatabase(db, (line) => lines.push(line));
     expect(lines).toEqual([
-      `${backend} answers; it holds schema gateway-21, and this build expects gateway-21`,
+      `${backend} answers; it holds schema gateway-22, and this build expects gateway-22`,
     ]);
   });
 });

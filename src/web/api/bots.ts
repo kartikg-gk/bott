@@ -13,7 +13,8 @@
  * - DELETE /api/bots/:bot            -> { deleted: id }; 409 for the chief or while it has work
  * - POST   /api/bots/:bot/select     -> Bot; points the main conversation at it, 409 while busy
  * - POST   /api/bots/:bot/greeting   -> { text }, written once and kept
- * - GET    /api/bots/:bot/messages   -> [{ role, text }], newest 200, oldest first
+ * - GET    /api/bots/:bot/messages   -> [{ role, text, details? }], newest 200, oldest first;
+ *          details is { steps: [{ tool, failed }], approvals: [{ tool, allowed }] } on a reply
  * - GET    /api/bots/:bot/export     -> [{ role, text }], all of it
  */
 
@@ -236,11 +237,21 @@ async function select(ctx: Ctx, _request: Request, params: Record<string, string
 async function chat(ctx: Ctx, botId: string, limit: number | null): Promise<unknown[]> {
   const { db, instance } = ctx.gateway.store.ctx;
   const rows = await db.query(
-    "SELECT role,text FROM bot_chat WHERE instance=? AND bot=? ORDER BY id DESC" +
+    "SELECT role,text,details FROM bot_chat WHERE instance=? AND bot=? ORDER BY id DESC" +
       (limit === null ? "" : ` LIMIT ${limit}`),
     [instance, botId],
   );
-  return rows.reverse().map((row) => ({ role: String(row.role), text: String(row.text) }));
+  return rows.reverse().map((row) => {
+    const message: Record<string, unknown> = { role: String(row.role), text: String(row.text) };
+    if (typeof row.details === "string") {
+      try {
+        message.details = JSON.parse(row.details) as unknown;
+      } catch {
+        // A row that cannot be read keeps its text; its steps are not shown.
+      }
+    }
+    return message;
+  });
 }
 
 async function greeting(ctx: Ctx, _request: Request, params: Record<string, string>) {

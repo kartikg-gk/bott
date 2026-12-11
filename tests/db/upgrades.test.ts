@@ -19,8 +19,8 @@ import { Store } from "../../src/store/store.ts";
 import { FakeD1 } from "../support/fakeD1.ts";
 import { allRows, SHARED_FIXTURE, stepBack } from "./olderFile.ts";
 
-/** The versions a file can be found at and still be brought to 21 here. */
-const OLDER = Array.from({ length: 20 }, (_, index) => index + 1);
+/** The versions a file can be found at and still be brought to 22 here. */
+const OLDER = Array.from({ length: 21 }, (_, index) => index + 1);
 
 type Row = Record<string, unknown>;
 
@@ -118,7 +118,7 @@ describe("upgrading a SQLite file from an older schema", () => {
     expect(reached).toEqual([...reached].sort((a, b) => a - b));
   });
 
-  it.each(OLDER)("brings a file at schema %i to 21, keeping its rows", async (version) => {
+  it.each(OLDER)("brings a file at schema %i to 22, keeping its rows", async (version) => {
     const path = olderFile(version);
     const before = allRows(path);
     await open(path);
@@ -151,7 +151,7 @@ describe("upgrading a SQLite file from an older schema", () => {
     const path = olderFile(version);
     await open(path);
     const copies = readdirSync(join(path, "..")).filter((name) =>
-      /^gateway\.before-v21-\d+(-\d+)?\.sqlite3$/.test(name),
+      /^gateway\.before-v22-\d+(-\d+)?\.sqlite3$/.test(name),
     );
     expect(copies).toHaveLength(1);
     const copy = new BetterSqlite3(join(path, "..", copies[0] as string), { readonly: true });
@@ -166,7 +166,7 @@ describe("upgrading a SQLite file from an older schema", () => {
     const path = olderFile(20);
     const place = join(path, "..");
     const now = 1_700_000_000_000;
-    const taken = join(place, `gateway.before-v21-${now}.sqlite3`);
+    const taken = join(place, `gateway.before-v22-${now}.sqlite3`);
     writeFileSync(taken, "another process's copy");
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     try {
@@ -175,7 +175,7 @@ describe("upgrading a SQLite file from an older schema", () => {
       clock.mockRestore();
     }
     expect(readFileSync(taken, "utf8")).toBe("another process's copy");
-    const copies = readdirSync(place).filter((name) => name.startsWith("gateway.before-v21-"));
+    const copies = readdirSync(place).filter((name) => name.startsWith("gateway.before-v22-"));
     expect(copies).toHaveLength(2);
     const own = copies.find((name) => join(place, name) !== taken) as string;
     const copy = new BetterSqlite3(join(place, own), { readonly: true });
@@ -335,7 +335,7 @@ describe("upgrading a SQLite file from an older schema", () => {
         { id: "gateway-18" },
         { id: "gateway-19" },
         { id: "gateway-20" },
-        { id: "gateway-21" },
+        { id: "gateway-22" },
       ]);
     } finally {
       marks.close();
@@ -344,7 +344,7 @@ describe("upgrading a SQLite file from an older schema", () => {
 
   it("refuses a file newer than this build, and one with tables but no version", async () => {
     const newer = new SqliteDatabase(":memory:");
-    await newer.run("PRAGMA user_version = 22");
+    await newer.run("PRAGMA user_version = 23");
     await expect(ensureSchema(newer)).rejects.toThrow(
       "This database was written by a later version of bott; update bott to open it",
     );
@@ -391,7 +391,7 @@ describe("upgrading a SQLite file from an older schema", () => {
   }
 
   it.each(OLDER)(
-    "brings a hosted database at gateway-%i to 21, keeping its rows",
+    "brings a hosted database at gateway-%i to 22, keeping its rows",
     async (version) => {
       const path = hostedAt(version);
       const before = allRows(path);
@@ -399,7 +399,7 @@ describe("upgrading a SQLite file from an older schema", () => {
       await ensureSchema(fake.database());
       await ensureSchema(fake.database());
       fake.connection.close();
-      expect(markers(path)).toEqual([`gateway-${version}`, "gateway-21"].sort());
+      expect(markers(path)).toEqual([`gateway-${version}`, "gateway-22"].sort());
       expectRowsKept(before, path, version);
       expect(shape(path)).toEqual(await currentShape());
     },
@@ -443,11 +443,11 @@ describe("upgrading a SQLite file from an older schema", () => {
           return failed.clone();
         };
         await expect(ensureSchema(fake.database()), `cut at ${cut}`).rejects.toThrow();
-        expect(markers(path), `cut at ${cut}`).not.toContain("gateway-21");
+        expect(markers(path), `cut at ${cut}`).not.toContain("gateway-22");
         fake.fault = null;
         await ensureSchema(fake.database());
         fake.connection.close();
-        expect(markers(path), `cut at ${cut}`).toContain("gateway-21");
+        expect(markers(path), `cut at ${cut}`).toContain("gateway-22");
         expectRowsKept(before, path, version);
         expect(shape(path), `cut at ${cut}`).toEqual(expected);
         rmSync(path, { force: true });
@@ -461,7 +461,7 @@ describe("upgrading a SQLite file from an older schema", () => {
   it("refuses a hosted database a later build set up", async () => {
     const fake = new FakeD1();
     fake.connection.exec("CREATE TABLE schema_migrations (id TEXT PRIMARY KEY)");
-    fake.connection.exec("INSERT INTO schema_migrations VALUES ('gateway-9'),('gateway-22')");
+    fake.connection.exec("INSERT INTO schema_migrations VALUES ('gateway-9'),('gateway-23')");
     await expect(ensureSchema(fake.database())).rejects.toThrow(
       "This database was written by a later version of bott; update bott to open it",
     );

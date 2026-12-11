@@ -1,5 +1,5 @@
 /**
- * Files at older schema versions, made in the test from the schema-21 shared fixture: each step
+ * Files at older schema versions, made in the test from the schema-22 shared fixture: each step
  * back takes out what that version added (tables, columns, indexes), so the rows that remain are
  * the ones a file at that version held. A file stepped back to N is what an install that
  * stopped at N left behind.
@@ -18,8 +18,9 @@ export const SHARED_FIXTURE = fileURLToPath(
 
 type Row = Record<string, unknown>;
 
-/** What stepping back from version N to N-1 removes, for N from 4 to 21. */
+/** What stepping back from version N to N-1 removes, for N from 4 to 22. */
 const STEP_BACK: Record<number, string[]> = {
+  22: ["ALTER TABLE bot_chat DROP COLUMN details"],
   21: ["DROP TABLE run_context"],
   20: ["DROP TABLE leases"],
   19: ["DROP TABLE bot_memory", "DROP TABLE skill_files"],
@@ -78,12 +79,12 @@ function beforeThreads(version: number): string[] {
   ];
 }
 
-/** Steps the file at `path`, which must be at schema 21, back to `version` (1 to 21). */
+/** Steps the file at `path`, which must be at schema 22, back to `version` (1 to 22). */
 export function stepBack(path: string, version: number): void {
   const db = new BetterSqlite3(path);
   try {
     const work: string[] = [];
-    for (let at = 21; at > Math.max(version, 3); at -= 1) work.push(...(STEP_BACK[at] ?? []));
+    for (let at = 22; at > Math.max(version, 3); at -= 1) work.push(...(STEP_BACK[at] ?? []));
     if (version < 3) work.push(...beforeThreads(version));
     db.transaction(() => {
       for (const statement of work) db.exec(statement);
@@ -116,7 +117,7 @@ export function allRows(path: string): Record<string, Row[]> {
 
 /**
  * A copy of the shared fixture stepped back to `version`, opened and upgraded here, and then
- * given back every row the schema-21 original held. What is left is a schema built by the
+ * given back every row the schema-22 original held. What is left is a schema built by the
  * upgrade steps holding the fixture's data, for checks that read rows the older file lacked.
  */
 export async function upgradedCopy(folder: string, version: number): Promise<string> {

@@ -702,7 +702,7 @@ async function loadChat(botId) {
   chat.entries = history.map((message) =>
     message.role === "user"
       ? { kind: "user", text: message.text }
-      : { kind: "answer", text: message.text },
+      : { kind: "answer", text: message.text, details: message.details ?? null },
   );
   chat.loaded = true;
   if (history.length === 0 && (auth.mode !== "google" || state.model?.model)) {
@@ -728,11 +728,15 @@ function drawThread(toBottom = false) {
         "div",
         { class: "msg bot" },
         h("div", { class: "who" }, avatar(bot, 18), bot.name),
+        entry.details ? pastDetails(entry.details) : null,
         markdown(entry.text),
+        h("div", { class: "runline" }, copyButton(entry.text)),
       );
     if (entry.kind === "run") return drawRun(state.runs.get(entry.run), bot);
     return null;
   });
+  const onlyGreeting = chat.entries.length <= 1 && chat.entries.every((e) => e.kind === "answer");
+  if (onlyGreeting) nodes.push(starters(bot));
   clear(thread, nodes.length ? nodes : h("p", { class: "muted" }, `Say hello to ${bot.name}.`));
   if (near) thread.scrollTop = thread.scrollHeight;
 }
@@ -754,18 +758,7 @@ function drawRun(run, bot) {
       h(
         "div",
         { class: "steps", "aria-label": "Steps" },
-        run.steps.map((step) => {
-          const label =
-            step.status === "running" ? "running" : step.status === "failed" ? "failed" : "done";
-          const cls =
-            step.status === "running" ? "running" : step.status === "failed" ? "failed" : "done";
-          return h(
-            "div",
-            { class: "step" },
-            h("span", { class: `state ${cls}` }, label),
-            h("span", { class: "what" }, step.tool),
-          );
-        }),
+        run.steps.map((step) => stepRow(step.tool, step.status)),
       ),
     );
   }
@@ -782,8 +775,22 @@ function drawRun(run, bot) {
         h("button", { class: "btn small", onclick: () => stopRun(run) }, "Stop"),
       )
     : run.status && run.status !== "completed"
-      ? h("div", { class: "runline" }, h("span", { class: "pill bad" }, describeEnd(run.status)))
-      : null;
+      ? h(
+          "div",
+          { class: "runline" },
+          h("span", { class: "pill bad" }, describeEnd(run.status)),
+          run.prompt
+            ? h(
+                "button",
+                { class: "btn small", onclick: () => sendMessage(run.bot, run.prompt) },
+                "Try again",
+              )
+            : null,
+          text ? copyButton(text) : null,
+        )
+      : text
+        ? h("div", { class: "runline" }, copyButton(text))
+        : null;
   if (status) parts.push(status);
   if (typeof run.cost === "number" && run.cost > 0 && !run.active) {
     parts.push(
@@ -795,6 +802,161 @@ function drawRun(run, bot) {
     );
   }
   return h("div", { class: "msg bot" }, parts);
+}
+
+/** A button that copies a reply's text, saying so for a moment once it has. */
+function copyButton(text) {
+  const button = h("button", { class: "btn link small", type: "button" }, "Copy");
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Copy failed";
+    }
+    setTimeout(() => {
+      button.textContent = "Copy";
+    }, 1600);
+  });
+  return button;
+}
+
+/** One step of a run: how it went, and what it did in plain words (the tool's own name on hover). */
+function stepRow(tool, status) {
+  const cls = status === "running" ? "running" : status === "failed" ? "failed" : "done";
+  const said = status === "running" ? "running" : status === "failed" ? "failed" : "done";
+  return h(
+    "div",
+    { class: "step" },
+    h("span", { class: `state ${cls}` }, said),
+    h("span", { class: "what", title: tool }, stepLabel(tool)),
+  );
+}
+
+/** Plain words for each of bott's own tools. */
+const STEP_WORDS = {
+  Bash: "Command on its computer",
+  Read: "Opened a file",
+  Write: "Saved a file",
+  Edit: "Changed a file",
+  claude_code: "Coding with Claude Code",
+  web_search: "Web search",
+  Tavily: "Web search",
+  Exa: "Web search",
+  web_scrape: "Reading a web page",
+  browser_open: "Browser: opened a page",
+  browser_click: "Browser: clicked",
+  browser_type: "Browser: typed",
+  browser_snapshot: "Browser: looked at the page",
+  load_plugin: "Getting an app ready",
+  delegate_task: "Handed work to a teammate",
+  spawn_agent: "Started a helper",
+  spawn_writer_agent: "Started a writing helper",
+  check_task: "Checked a task",
+  list_tasks: "Looked over tasks",
+  cancel_task: "Stopped a task",
+  list_bots: "Looked at the team",
+  create_bot: "Added a bot to the team",
+  update_bot: "Changed a teammate's setup",
+  update_own_bot: "Changed its own setup",
+  schedule_job: "Put something on the schedule",
+  list_scheduled_jobs: "Looked at the schedule",
+  cancel_scheduled_job: "Took something off the schedule",
+  read_memory: "Looked at its memory",
+  write_memory: "Updated its memory",
+  write_facts: "Updated its facts",
+  write_how_i_work: "Updated how it works",
+  write_knowledge: "Updated its facts",
+  write_preferences: "Updated how it works",
+  list_notes: "Looked at its notes",
+  read_note: "Read a note",
+  write_note: "Wrote a note",
+  delete_note: "Removed a note",
+  write_skill: "Saved a skill",
+  search_history: "Searched earlier chats",
+  mailbox: "Its email inbox",
+};
+
+/** A tool name in plain words: bott's own tools by name, an app's as "App: action". */
+function stepLabel(tool) {
+  const name = String(tool ?? "");
+  if (STEP_WORDS[name]) return STEP_WORDS[name];
+  const cut = name.indexOf("_");
+  const app = (cut > 0 ? name.slice(0, cut) : name).toLowerCase();
+  const action =
+    cut > 0
+      ? name
+          .slice(cut + 1)
+          .toLowerCase()
+          .replaceAll("_", " ")
+      : "";
+  const title = APP_NAMES[app] ?? (app ? app[0].toUpperCase() + app.slice(1) : "Step");
+  return action ? `${title}: ${action}` : title;
+}
+
+/** What an earlier reply's run did, folded away under one line. */
+function pastDetails(details) {
+  const steps = Array.isArray(details.steps) ? details.steps : [];
+  const approvals = Array.isArray(details.approvals) ? details.approvals : [];
+  if (steps.length === 0 && approvals.length === 0) return null;
+  const failed = steps.filter((s) => s.failed).length;
+  const summary = [
+    steps.length ? `${steps.length} step${steps.length === 1 ? "" : "s"}` : "",
+    failed ? `${failed} failed` : "",
+    approvals.length ? `${approvals.length} needed your OK` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return h(
+    "details",
+    { class: "past" },
+    h("summary", null, summary),
+    steps.length
+      ? h(
+          "div",
+          { class: "steps" },
+          steps.map((s) => stepRow(s.tool, s.failed ? "failed" : "finished")),
+        )
+      : null,
+    approvals.map((a) =>
+      h(
+        "div",
+        { class: "notice" },
+        `${stepLabel(a.tool)}: ${a.allowed === true ? "you allowed it" : a.allowed === false ? "you said no" : "no answer"}`,
+      ),
+    ),
+  );
+}
+
+/** Three ready tasks for an empty chat; a click puts one in the message box to send or change. */
+function starters(bot) {
+  const ideas = [
+    "Look over my calendar for this week and tell me what needs preparing",
+    "Find the three most useful recent articles on a topic I name, with a short summary of each",
+    "Every weekday at 8:00, send me a short brief of what needs me today",
+  ];
+  return h(
+    "div",
+    { class: "starters", "aria-label": "Ideas to start with" },
+    h("span", { class: "muted small" }, `Some things ${bot.name} can do:`),
+    ideas.map((idea) =>
+      h(
+        "button",
+        {
+          class: "starter",
+          type: "button",
+          onclick: () => {
+            const box = $("message");
+            if (!box) return;
+            box.value = idea;
+            box.focus();
+            box.dispatchEvent(new Event("input"));
+          },
+        },
+        idea,
+      ),
+    ),
+  );
 }
 
 function describeEnd(status) {
@@ -1019,7 +1181,9 @@ async function sendMessage(botId, text) {
     } else {
       run = await send("POST", "/api/runs", { text, bot: botId, conversation });
     }
-    trackRun(run.id, botId);
+    const record = trackRun(run.id, botId);
+    // Kept so a run that fails can be sent again as it was; files are not sent twice.
+    if (!files.length) record.prompt = text;
     drawThread(true);
   } catch (error) {
     if (error.status === 409 && /model/i.test(error.message)) {
@@ -1295,20 +1459,7 @@ async function drawWorkspace() {
   const steps = h(
     "div",
     { class: "steps" },
-    run.steps.slice(-8).map((step) =>
-      h(
-        "div",
-        { class: "step" },
-        h(
-          "span",
-          {
-            class: `state ${step.status === "running" ? "running" : step.status === "failed" ? "failed" : "done"}`,
-          },
-          step.status === "running" ? "running" : step.status,
-        ),
-        h("span", { class: "what" }, step.tool),
-      ),
-    ),
+    run.steps.slice(-8).map((step) => stepRow(step.tool, step.status)),
   );
   let view;
   try {

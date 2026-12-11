@@ -96,13 +96,13 @@ describe("sqlite file", () => {
       { account: "fae71f0394c64dfda62aac5441a068ad", kind: "model", name: "openai" },
     ]);
     expect(await db.query("SELECT id FROM web_runs")).toEqual([{ id: "run-fixture-1" }]);
-    expect(await db.query("PRAGMA user_version")).toEqual([{ user_version: 21 }]);
+    expect(await db.query("PRAGMA user_version")).toEqual([{ user_version: 22 }]);
   });
 
   it("refuses a schema newer than its own", async () => {
     const newer = new SqliteDatabase(":memory:");
     dbs.push(newer);
-    await newer.run("PRAGMA user_version = 22");
+    await newer.run("PRAGMA user_version = 23");
     await expect(ensureSchema(newer)).rejects.toThrow(
       "This database was written by a later version of bott; update bott to open it",
     );

@@ -64,7 +64,7 @@ const SETTLED = [
 
 /**
  * The file as written, then copies of it stepped back to older schemas and upgraded here before
- * the same checks run, so an upgraded file must behave like one written at 21.
+ * the same checks run, so an upgraded file must behave like one written at 22.
  */
 const SOURCES = [SCHEMA_VERSION, 20, 13, 3, 1];
 

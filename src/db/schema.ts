@@ -3,7 +3,7 @@ import { SCHEMA_SQL } from "./schemaSql.js";
 import { SqliteDatabase } from "./sqlite.js";
 import { applyHostedUpgrades, applyUpgrades, oldestUpgradable } from "./upgrades.js";
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 const MARKER = `gateway-${SCHEMA_VERSION}`;
 const NEWER = "This database was written by a later version of bott; update bott to open it";

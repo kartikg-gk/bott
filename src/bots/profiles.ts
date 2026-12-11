@@ -104,17 +104,53 @@ export async function savedSession(store: Store, botId: string): Promise<string 
   return file === null || file === undefined ? null : String(file);
 }
 
+/** What a run did on the way to its reply: the tools it used and the approvals it asked for. */
+export interface ReplyDetails {
+  steps: { tool: string; failed: boolean }[];
+  approvals: { tool: string; allowed: boolean | null }[];
+}
+
+/** Steps and approvals kept per reply; a run past these keeps the latest ones. */
+const MOST_STEPS = 60;
+const MOST_APPROVALS = 20;
+
+/** Adds what one session event says about the run to `details`. */
+export function noteDetail(details: ReplyDetails, event: unknown): void {
+  const e = event as {
+    type?: unknown;
+    name?: unknown;
+    isError?: unknown;
+    tool?: unknown;
+    approvalId?: unknown;
+    id?: unknown;
+    allow?: unknown;
+  };
+  if (e.type === "tool_execution_end" && typeof e.name === "string") {
+    details.steps.push({ tool: e.name.slice(0, 60), failed: e.isError === true });
+    if (details.steps.length > MOST_STEPS) details.steps.shift();
+  } else if (e.type === "approval_requested" && typeof e.tool === "string") {
+    details.approvals.push({ tool: e.tool.slice(0, 60), allowed: null });
+    if (details.approvals.length > MOST_APPROVALS) details.approvals.shift();
+  } else if (e.type === "approval_resolved" && typeof e.allow === "boolean") {
+    const open = details.approvals.find((approval) => approval.allowed === null);
+    if (open) open.allowed = e.allow;
+  }
+}
+
 export async function recordChat(
   store: Store,
   botId: string,
   role: string,
   text: string,
+  details?: ReplyDetails,
 ): Promise<void> {
   const { db, instance } = store.ctx;
-  await db.run("INSERT INTO bot_chat(instance,bot,role,text) VALUES(?,?,?,?)", [
+  const kept = details && (details.steps.length > 0 || details.approvals.length > 0);
+  await db.run("INSERT INTO bot_chat(instance,bot,role,text,details) VALUES(?,?,?,?,?)", [
     instance,
     botId,
     role,
     text,
+    kept ? JSON.stringify(details) : null,
   ]);
 }

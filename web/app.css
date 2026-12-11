@@ -932,3 +932,47 @@ dialog h2 {
     max-width: 100%;
   }
 }
+
+/* Earlier replies: what their run did, folded */
+details.past {
+  max-width: 720px;
+  font-size: 12px;
+  color: var(--muted);
+}
+details.past summary {
+  cursor: pointer;
+  padding: 2px 0;
+  width: fit-content;
+}
+details.past[open] summary {
+  margin-bottom: 6px;
+}
+details.past .notice {
+  margin-top: 6px;
+}
+
+/* Ideas for an empty chat */
+.starters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 720px;
+}
+.starter {
+  text-align: left;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.starter:hover {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.step .what {
+  font-family: var(--sans);
+  font-size: 13px;
+}

@@ -30,8 +30,10 @@ import { type Bot, botRoot, MEMORY_FILES, systemAddition, workspaceDir } from ".
 import type { FolderMirror } from "../bots/folders.ts";
 import { NoteShelf } from "../bots/notes.ts";
 import {
+  noteDetail,
   type Profile,
   profile,
+  type ReplyDetails,
   recordChat,
   rememberSession,
   STYLES,
@@ -113,6 +115,8 @@ export type ApprovalRelay = (origin: Origin, event: SessionEvent, source: EventS
 export interface Answer {
   text: string;
   outcome: Outcome;
+  /** What the run did on the way, kept with the reply so the chat can show it later. */
+  details?: ReplyDetails;
 }
 
 /** What a route's conversation looks like, whether or not its session is loaded. */
@@ -399,7 +403,7 @@ export class SessionManager {
       await recordChat(this.store, found.bot.id, "user", text);
       const answer = await this.run(live, text, opts.onEvent);
       await this.persist(found.route, found.bot, live);
-      await recordChat(this.store, found.bot.id, "assistant", answer.text);
+      await recordChat(this.store, found.bot.id, "assistant", answer.text, answer.details);
       return answer;
     } finally {
       if (live) {
@@ -592,7 +596,9 @@ export class SessionManager {
       if (opts.signal?.aborted) return { text: "", outcome: "cancelled" };
       const answer = await this.run(live, task, opts.onEvent);
       if (!own) await rememberSession(this.store, target.id, { sessionFile });
-      if (!detached) await recordChat(this.store, target.id, "assistant", answer.text);
+      if (!detached) {
+        await recordChat(this.store, target.id, "assistant", answer.text, answer.details);
+      }
       return answer;
     } finally {
       opts.signal?.removeEventListener("abort", stop);
@@ -1183,10 +1189,12 @@ export class SessionManager {
   /** Sends one prompt and waits for it to settle, passing each event on. */
   private async run(live: Live, text: string, onEvent?: EventObserver): Promise<Answer> {
     const source: EventSource = { session: live.session, bot: live.botId };
+    const details: ReplyDetails = { steps: [], approvals: [] };
     const settled = new Promise<Answer>((resolve) => {
       let final = "";
       live.listener = (event) => {
         if (event.type === "response") return;
+        noteDetail(details, event);
         observeEvent(live.session, event);
         try {
           onEvent?.(event, source);
@@ -1198,7 +1206,12 @@ export class SessionManager {
         }
         if (event.type === "agent_settled") {
           live.listener = undefined;
-          resolve({ text: event.error ?? final, outcome: event.outcome });
+          const used = details.steps.length > 0 || details.approvals.length > 0;
+          resolve({
+            text: event.error ?? final,
+            outcome: event.outcome,
+            ...(used ? { details } : {}),
+          });
         }
       };
     });

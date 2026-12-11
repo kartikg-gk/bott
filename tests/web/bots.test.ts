@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { recordChat } from "../../src/bots/profiles.ts";
+import { noteDetail, type ReplyDetails, recordChat } from "../../src/bots/profiles.ts";
 import { WEB_CHAT } from "../../src/store/store.ts";
 import { backends } from "../support/fakeD1.ts";
 import { Gate, gated, Harness, reply } from "./support.ts";
@@ -104,6 +104,56 @@ describe.each(backends)("%s backend", (kind) => {
     expect(page).toHaveLength(200);
     expect(page.at(-1)).toEqual({ role: "user", text: "line 204" });
     expect((await (await call(`/api/bots/${chief.id}/export`)).json()) as Json[]).toHaveLength(205);
+  });
+
+  it("keeps the steps and approvals of the run behind each reply", async () => {
+    h = new Harness(kind);
+    const gateway = await h.gateway(gated([]));
+    const { call } = h.app(gateway);
+    const chief = await gateway.store.chief();
+    const details: ReplyDetails = { steps: [], approvals: [] };
+    for (const event of [
+      { type: "tool_execution_start", name: "gmail" },
+      { type: "tool_execution_end", name: "gmail", isError: false },
+      { type: "approval_requested", tool: "notion" },
+      { type: "approval_resolved", allow: true },
+      { type: "tool_execution_end", name: "notion", isError: true },
+      { type: "message_end" },
+    ]) {
+      noteDetail(details, event);
+    }
+    await recordChat(gateway.store, chief.id, "user", "sort my mail");
+    await recordChat(gateway.store, chief.id, "assistant", "done", details);
+    await recordChat(gateway.store, chief.id, "assistant", "no tools", {
+      steps: [],
+      approvals: [],
+    });
+    const page = (await (await call(`/api/bots/${chief.id}/messages`)).json()) as Json[];
+    expect(page).toEqual([
+      { role: "user", text: "sort my mail" },
+      {
+        role: "assistant",
+        text: "done",
+        details: {
+          steps: [
+            { tool: "gmail", failed: false },
+            { tool: "notion", failed: true },
+          ],
+          approvals: [{ tool: "notion", allowed: true }],
+        },
+      },
+      // A reply whose run used nothing keeps no details.
+      { role: "assistant", text: "no tools" },
+    ]);
+  });
+
+  it("keeps only the latest steps of a long run", () => {
+    const details: ReplyDetails = { steps: [], approvals: [] };
+    for (let n = 0; n < 75; n++) {
+      noteDetail(details, { type: "tool_execution_end", name: `tool_${n}`, isError: false });
+    }
+    expect(details.steps).toHaveLength(60);
+    expect(details.steps[0]?.tool).toBe("tool_15");
   });
 
   it("clears a bot's chat and starts its conversation over, only when it is quiet", async () => {

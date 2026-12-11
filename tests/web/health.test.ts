@@ -19,20 +19,20 @@ const ask = (handler: (r: Request) => Promise<Response>, init: RequestInit = {})
 
 describe("the health answer", () => {
   it("says the server is up and the database answers, without signing in", async () => {
-    const handler = tokenApp(async () => ({ schema: "gateway-21" }));
+    const handler = tokenApp(async () => ({ schema: "gateway-22" }));
     const response = await ask(handler);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({
       status: "ok",
       database: "answers",
-      schema: "gateway-21",
+      schema: "gateway-22",
     });
     expect((await ask(handler, { method: "HEAD" })).status).toBe(200);
   });
 
   it("only answers reads", async () => {
-    const handler = tokenApp(async () => ({ schema: "gateway-21" }));
+    const handler = tokenApp(async () => ({ schema: "gateway-22" }));
     expect((await ask(handler, { method: "POST" })).status).toBe(405);
   });
 
@@ -55,7 +55,7 @@ describe("the health answer", () => {
   });
 
   it("still asks for the proxy secret when one is set", async () => {
-    const handler = tokenApp(async () => ({ schema: "gateway-21" }), SECRET);
+    const handler = tokenApp(async () => ({ schema: "gateway-22" }), SECRET);
     expect((await ask(handler)).status).toBe(403);
     const through = await ask(handler, { headers: { "x-bott-proxy": SECRET } });
     expect(through.status).toBe(200);
@@ -70,13 +70,13 @@ describe("the health answer", () => {
     };
     const handler = createApp({
       auth: { mode: "google", login: refusing as never, models: {} as never, gateway: NO_GATEWAY },
-      health: async () => ({ schema: "gateway-21" }),
+      health: async () => ({ schema: "gateway-22" }),
     });
     const response = await handler(
       new Request("http://10.0.0.5:3000/health", { headers: { host: "10.0.0.5:3000" } }),
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ status: "ok", schema: "gateway-21" });
+    expect(await response.json()).toMatchObject({ status: "ok", schema: "gateway-22" });
     // Everything else still goes through the host check.
     expect((await handler(new Request("http://10.0.0.5:3000/auth/session"))).status).toBe(403);
   });
