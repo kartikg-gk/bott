@@ -81,8 +81,14 @@ for (const name of ["typescript", "@typescript"]) {
 
 // better-sqlite3 carries prebuilt binaries for the Node API, which the app's own Node loads as
 // they are, so nothing is compiled. Check that it does before anyone installs the result.
+const electronDir = join(desktop, "node_modules", "electron");
+const electronExe = join(electronDir, "dist", windows ? "electron.exe" : "electron");
+// Newer npm skips install scripts, Electron's download among them; fetch it here instead.
+if (!existsSync(electronExe)) {
+  execFileSync(process.execPath, [join(electronDir, "install.js")], { stdio: "inherit" });
+}
 execFileSync(
-  join(desktop, "node_modules", "electron", "dist", windows ? "electron.exe" : "electron"),
+  electronExe,
   ["-e", "const D = require('better-sqlite3'); new D(':memory:').prepare('select 1').get();"],
   { cwd: out, stdio: "inherit", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } },
 );
