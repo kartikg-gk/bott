@@ -238,13 +238,20 @@ describe("bott doctor", () => {
     const env = { ...tokenReady(), BOTT_EXECUTOR: "docker" };
     const ready = await check(env, programs({ "docker version": found("29.0.1\n") }));
     expect(ready.text).toContain("ok    Docker 29.0.1 answers");
-    expect(ready.text).toContain("ok    Image debian:bookworm-slim is here");
+    expect(ready.text).toContain("ok    Image ghcr.io/kartikg-gk/bott-computer:latest is here");
     const unpulled = await check(
       env,
       programs({ "docker image": { missing: false, status: 1, stdout: "" } }),
     );
     expect(unpulled.code).toBe(0);
-    expect(unpulled.notes).toContainEqual(expect.stringMatching(/not pulled yet/));
+    expect(unpulled.notes).toContainEqual(
+      expect.stringMatching(/bott-computer:latest is fetched when the first bot needs it/),
+    );
+    const other = await check(
+      { ...env, BOTT_DOCKER_IMAGE: "debian:bookworm-slim" },
+      programs({ "docker image": { missing: false, status: 1, stdout: "" } }),
+    );
+    expect(other.notes).toContainEqual(expect.stringMatching(/not pulled yet/));
     const down = await check(env, programs({ docker: { missing: false, status: 1, stdout: "" } }));
     expect(down.fixes).toEqual([expect.stringMatching(/Docker does not answer/)]);
   });

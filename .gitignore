@@ -10,3 +10,6 @@ coverage/
 !.env.example
 !tests/fixtures/*.sqlite3
 .vercel
+desktop/release/
+desktop/server/
+desktop/package-lock.json

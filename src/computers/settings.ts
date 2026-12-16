@@ -1,7 +1,10 @@
 import { z } from "zod";
 
-/** The image a bot's container runs when the config names none; the file tools need its GNU tools. */
-export const DEFAULT_IMAGE = "debian:bookworm-slim";
+/**
+ * The image a bot's container runs when the config names none: bott's own, pulled the first
+ * time it is needed, with the GNU tools, Claude Code and the ChatGPT plan's CLI.
+ */
+export const DEFAULT_IMAGE = "ghcr.io/kartikg-gk/bott-computer:latest";
 
 const schema = z.object({
   executor: z.enum(["local", "docker", "daytona", "e2b"]).default("local"),

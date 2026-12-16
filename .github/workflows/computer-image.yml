@@ -1,0 +1,49 @@
+name: computer image
+
+# Publishes the bots' computer image, so a bott server pulls it instead of building it.
+on:
+  push:
+    branches: [main]
+    paths: ["docker/computer/**", ".github/workflows/computer-image.yml"]
+  schedule:
+    # Weekly, so the CLIs in it stay current.
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: computer-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/bott-computer
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: docker build --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" -t "$IMAGE:latest" docker/computer
+
+      - name: Check the CLIs are there
+        run: docker run --rm "$IMAGE:latest" sh -c 'claude --version && npm ls -g @openai/codex && command -v script'
+
+      - name: Check each sign-in starts and shows its link
+        # Nothing is signed in: each login is stopped once it has printed what the page reads.
+        run: |
+          claude_out=$(docker run --rm -i "$IMAGE:latest" sh -c 'timeout 25 claude auth login </dev/null 2>&1' || true)
+          echo "$claude_out" | head -20
+          echo "$claude_out" | grep -q 'https://'
+          codex_out=$(docker run --rm -i "$IMAGE:latest" sh -c 'mkdir -p "$CODEX_HOME"; timeout 25 codex login --device-auth </dev/null 2>&1' || true)
+          echo "$codex_out" | head -20
+          echo "$codex_out" | grep -qE '[A-Z0-9]{4}-[A-Z0-9]{4,6}'
+
+      - name: Publish
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:latest"

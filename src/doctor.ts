@@ -15,6 +15,7 @@ import { MASTER_KEY_VARIABLE, masterKey } from "./accounts/sealing.ts";
 import { COMPOSIO_KEY, ComposioClient } from "./apps/composio.ts";
 import { ocrOn } from "./apps/documents.ts";
 import { type Fetch, HttpError } from "./apps/http.ts";
+import { BUILT_IMAGE, PUBLISHED_IMAGE } from "./computers/image.ts";
 import {
   type Config,
   ConfigError,
@@ -172,6 +173,15 @@ export async function doctor(io: DoctorIo): Promise<number> {
     } else {
       ok(`Model ${config.provider}/${config.model}`);
     }
+  } else if (config.auth === "local") {
+    if ((env[TOKEN_VARIABLE] ?? "").length >= 16) ok(`${TOKEN_VARIABLE} is set`);
+    else fix(`Set ${TOKEN_VARIABLE} to 16 characters or more; local sign-in opens with it`);
+    const wrong = sealing();
+    if (wrong) fix(wrong);
+    else ok(`${MASTER_KEY_VARIABLE} is well formed`);
+    note(
+      "One account on this computer; the desktop app signs it in, and it picks its model on the page",
+    );
   } else {
     const wrong = sealing();
     if (wrong) fix(wrong);
@@ -256,9 +266,10 @@ export async function doctor(io: DoctorIo): Promise<number> {
         if (claude.status === 0) ok("Claude Code is on the bots' computers (claude_code tool)");
         else
           note(
-            "Claude Code is not in the image; for the claude_code tool run " +
-              "docker build -t bott-computer docker/computer and set BOTT_DOCKER_IMAGE=bott-computer",
+            "Claude Code is not in the image; leave BOTT_DOCKER_IMAGE unset so bots use bott's own image",
           );
+      } else if (computer.dockerImage === PUBLISHED_IMAGE || computer.dockerImage === BUILT_IMAGE) {
+        note(`Image ${computer.dockerImage} is fetched when the first bot needs it`);
       } else {
         note(`Image ${computer.dockerImage} is not pulled yet; the first bot waits for it`);
       }
@@ -268,7 +279,7 @@ export async function doctor(io: DoctorIo): Promise<number> {
   } else if (computer.executor === "daytona" || computer.executor === "e2b") {
     const variable = computer.executor === "daytona" ? "DAYTONA_API_KEY" : "E2B_API_KEY";
     if (set(variable)) ok(`${variable} is set`);
-    else if (config.auth === "google") {
+    else if (config.auth !== "token") {
       note(
         "Each account brings its own Daytona or E2B key under Settings › Bot computer; " +
           "bots in an account without one get no computer",

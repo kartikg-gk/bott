@@ -6,6 +6,7 @@
 
 import { join } from "node:path";
 import { checkGoogleBind, GoogleLogin } from "./accounts/google.ts";
+import { LocalLogin } from "./accounts/localLogin.ts";
 import { localToken } from "./accounts/localToken.ts";
 import { AccountModels, PROVIDERS } from "./accounts/models.ts";
 import { type AccountStore, openAccountStore } from "./accounts/store.ts";
@@ -19,6 +20,7 @@ import type { Fetch } from "./apps/http.ts";
 import { BrowserKeys } from "./browser/keys.ts";
 import { BrowserRegistry } from "./browser/registry.ts";
 import { ComputerKeys } from "./computers/keys.ts";
+import { PlanSignIn } from "./computers/planSignIn.ts";
 import { computerSettings } from "./computers/settings.ts";
 import { type Config, ConfigError, type Env, PROVIDER_KEYS } from "./config.ts";
 import { createDatabase, D1_VARIABLES, type Database } from "./db/database.ts";
@@ -162,10 +164,12 @@ async function tokenServer(config: Config, db: Database, opts: StartOptions): Pr
 /** Everyone on the allow list, each with a gateway, model and apps of their own. */
 async function googleServer(config: Config, db: Database, opts: StartOptions): Promise<Server> {
   const env = opts.env ?? process.env;
-  if (!config.origin) {
+  // A local install serves the page on this machine only, so its origin follows from the port.
+  const origin =
+    config.origin ?? (config.auth === "local" ? `http://127.0.0.1:${config.port}` : null);
+  if (!origin) {
     throw new ConfigError("Set BOTT_ORIGIN to the page's public origin for Google sign-in");
   }
-  const origin = config.origin;
   if (!config.hosted) checkGoogleBind(origin, config.host);
   const opened = await openAccountStore({
     hosted: config.hosted,
@@ -177,14 +181,17 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
   const { store } = opened;
   let gateways: AccountGateways | undefined;
   try {
-    const login = new GoogleLogin(store, {
-      origin,
-      clientId: env.BOTT_GOOGLE_CLIENT_ID,
-      clientSecret: env.BOTT_GOOGLE_CLIENT_SECRET,
-      emails: config.allowedEmails,
-      domains: config.allowedDomains,
-      ...(opts.fetch ? { fetch: opts.fetch } : {}),
-    });
+    const login =
+      config.auth === "local"
+        ? new LocalLogin(store, { origin, key: localToken(env, { hosted: config.hosted }) })
+        : new GoogleLogin(store, {
+            origin,
+            clientId: env.BOTT_GOOGLE_CLIENT_ID,
+            clientSecret: env.BOTT_GOOGLE_CLIENT_SECRET,
+            emails: config.allowedEmails,
+            domains: config.allowedDomains,
+            ...(opts.fetch ? { fetch: opts.fetch } : {}),
+          });
     const connections = new AppConnections({
       ...accountAppStores(store),
       storeFor: async (id) => {
@@ -233,9 +240,11 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
       computerKeys,
     });
     gateways = built;
+    const machine = config.computer ?? computerSettings({});
+    const docker = machine.executor === "docker";
     const models = new AccountModels(store, {
       busy: (account) => built.busy(account),
-      plans: (config.computer ?? computerSettings({})).executor === "docker",
+      plans: docker,
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     });
     const handler = createApp({
@@ -245,6 +254,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
         models,
         browser,
         computer: computerKeys,
+        ...(docker ? { plans: new PlanSignIn({ image: machine.dockerImage }) } : {}),
         gateway: (account) => built.gateway(account),
       },
       proxySecret: config.proxySecret,
@@ -292,9 +302,9 @@ export async function startServer(config: Config, opts: StartOptions = {}): Prom
   try {
     await ensureSchema(db);
     server =
-      config.auth === "google"
-        ? await googleServer(config, db, opts)
-        : await tokenServer(config, db, opts);
+      config.auth === "token"
+        ? await tokenServer(config, db, opts)
+        : await googleServer(config, db, opts);
   } catch (error) {
     await db.close();
     throw error;

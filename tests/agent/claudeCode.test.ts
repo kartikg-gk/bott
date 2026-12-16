@@ -119,7 +119,7 @@ describe("the claude_code tool", () => {
     const out = await claudeCodeTool(ws, { container: "bott-bot-a-b" }).run({ task: "x" }, ctx());
     expect(out.isError).toBe(true);
     expect(text(out)).toBe(signInHelp("bott-bot-a-b"));
-    expect(text(out)).toContain("docker exec -it bott-bot-a-b claude");
+    expect(text(out)).toContain("Settings › Model");
     expect(text(out)).toContain("ANTHROPIC_API_KEY");
   });
 

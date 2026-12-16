@@ -1,0 +1,50 @@
+{
+  "name": "bott-desktop",
+  "productName": "bott",
+  "version": "0.1.0",
+  "private": true,
+  "description": "bott on the desktop: a window on its own bott server, which it starts and keeps running",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "bundle": "node scripts/bundle-server.mjs",
+    "dist": "node scripts/bundle-server.mjs && electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.bott.desktop",
+    "productName": "bott",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.mjs",
+      "keeper.mjs",
+      "preload.cjs",
+      "waiting.html",
+      "waiting.js",
+      "icon.png"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "extraResources": [
+      {
+        "from": "server",
+        "to": "server"
+      }
+    ],
+    "afterPack": "scripts/after-pack.cjs"
+  }
+}

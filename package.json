@@ -16,7 +16,9 @@
     "build": "tsc -p tsconfig.build.json",
     "vercel-build": "npm run build && node scripts/public-web.mjs",
     "start": "node dist/src/bin.js run --runner",
-    "mem0:check": "tsx scripts/mem0-check.ts"
+    "mem0:check": "tsx scripts/mem0-check.ts",
+    "desktop": "npm run build && npm --prefix desktop start",
+    "desktop:install": "npm --prefix desktop install && npm run build && npm --prefix desktop run dist"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

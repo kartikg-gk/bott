@@ -14,7 +14,7 @@
  * - GET  /auth/login              -> 302 to Google
  * - GET  /auth/callback           -> 302 to "/" with the session cookie set
  * - POST /auth/logout             -> { signedOut: true }
- * - GET  /auth/session            -> { mode: "google" | "bearer", email: string | null }
+ * - GET  /auth/session            -> { mode: "google" | "local" | "bearer", email: string | null }
  * - GET  /api/account/model       -> { provider, model, keys: string[] }
  * - PUT  /api/account/model       { provider, model, key? } -> same shape as GET
  * - DELETE /api/account/keys/:provider -> same shape as GET
@@ -35,11 +35,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { cookie, type GoogleLogin, SESSION_COOKIE } from "../accounts/google.ts";
 import { HttpError } from "../accounts/http.ts";
+import type { LocalLogin } from "../accounts/localLogin.ts";
 import { bearerAllowed } from "../accounts/localToken.ts";
 import type { AccountModels } from "../accounts/models.ts";
 import type { Account } from "../accounts/store.ts";
 import type { BrowserKeys } from "../browser/keys.ts";
 import type { ComputerKeys } from "../computers/keys.ts";
+import { type PlanSignIn, SignInError } from "../computers/planSignIn.ts";
+import { isPlan } from "../runtime/plans.ts";
 import type { SetupStatus } from "../setupStatus.ts";
 import { backupRoutes } from "./api/backup.ts";
 import { botRoutes } from "./api/bots.ts";
@@ -94,12 +97,15 @@ export interface TokenAuth {
 /** Google sign-in, with a gateway of its own for each account. */
 export interface GoogleAuth {
   mode: "google";
-  login: GoogleLogin;
+  /** Google sign-in, or the single account of bott installed on someone's own computer. */
+  login: GoogleLogin | LocalLogin;
   models: AccountModels;
   /** The account's Browser Run key; bots get no browser when left out. */
   browser?: BrowserKeys;
   /** The account's Daytona key, for bots' Daytona computers. */
   computer?: ComputerKeys;
+  /** Signs subscription plans in on this machine; only where bots have Docker computers. */
+  plans?: PlanSignIn;
   gateway: (account: Account) => Promise<Gateway>;
 }
 
@@ -152,8 +158,33 @@ function sameText(a: string, b: string): boolean {
 }
 
 /** The routes Google mode adds: the person's model choice and saved keys. */
-function accountRoutes(router: ApiRouter, models: AccountModels): void {
+function accountRoutes(router: ApiRouter, models: AccountModels, plans?: PlanSignIn): void {
   const who = (ctx: Ctx) => (ctx.account as Account).id;
+  const instance = (ctx: Ctx) => who(ctx).replaceAll("-", "").toLowerCase();
+  if (plans) {
+    router
+      .add("GET", "/api/account/plans/:plan", async (ctx, _r, params) => {
+        if (!isPlan(params.plan)) throw new HttpError(404, "Unknown plan");
+        return fresh(await plans.status(params.plan, instance(ctx)));
+      })
+      .add("POST", "/api/account/plans/:plan/sign-in", async (ctx, _r, params) => {
+        if (!isPlan(params.plan)) throw new HttpError(404, "Unknown plan");
+        try {
+          return fresh(await plans.start(params.plan, instance(ctx)));
+        } catch (error) {
+          throw new HttpError(502, error instanceof Error ? error.message : "The sign-in failed");
+        }
+      })
+      .add("POST", "/api/account/plans/claude-plan/code", async (ctx, request) => {
+        const body = (await readJson(request)) as { code?: unknown } | null;
+        try {
+          return fresh(await plans.finish(instance(ctx), body?.code));
+        } catch (error) {
+          if (error instanceof SignInError) throw new HttpError(400, error.message);
+          throw error;
+        }
+      });
+  }
   router
     .add("GET", "/api/account/model", async (ctx) => fresh(await models.settings(who(ctx))))
     .add("PUT", "/api/account/model", async (ctx, request) =>
@@ -185,7 +216,7 @@ export function createApp(opts: AppOptions): (request: Request) => Promise<Respo
   const weak = opts.proxySecret === undefined ? null : proxySecretProblem(opts.proxySecret);
   if (weak) throw new Error(weak);
   const router = apiRouter();
-  if (auth.mode === "google") accountRoutes(router, auth.models);
+  if (auth.mode === "google") accountRoutes(router, auth.models, auth.plans);
   if (auth.mode === "google" && auth.browser) browserKeyRoutes(router, auth.browser);
   if (auth.mode === "google" && auth.computer) computerKeyRoutes(router, auth.computer);
   (opts.apps ?? NO_APPS).routes(router);
@@ -248,12 +279,15 @@ export function createApp(opts: AppOptions): (request: Request) => Promise<Respo
     const token = cookie(request, SESSION_COOKIE);
     const account = await login.identity(token);
     if (path === "/auth/session" && get) {
-      return fresh({ mode: "google", email: account?.email ?? null });
+      return fresh({ mode: login.kind, email: account?.email ?? null });
     }
     if (path === "/" && get) return page();
     const returning = get ? APP_CALLBACK.exec(path) : null;
     if (!returning && !path.startsWith("/api/")) return fresh({ error: "Not found" }, 404);
-    if (!account) return fresh({ error: "Sign in with Google first" }, 401);
+    if (!account) {
+      const how = login.kind === "local" ? "Open bott from its desktop app" : "Sign in with Google";
+      return fresh({ error: `${how} first` }, 401);
+    }
     const gateway = await setup.gateway(account);
     const ctx: Ctx = {
       gateway,

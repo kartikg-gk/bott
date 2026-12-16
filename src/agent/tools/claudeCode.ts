@@ -104,13 +104,12 @@ const hide = (text: string, secrets: Record<string, string>): string =>
     .reduce((acc, [name, value]) => acc.split(value).join(`[${name} hidden]`), text);
 
 /** The sign-in help shown when Claude Code cannot work yet. */
-export function signInHelp(container: string): string {
+export function signInHelp(_container?: string): string {
   return (
     "Claude Code is not signed in on this bot's computer. Tell the person they can either:\n" +
     "- add an Anthropic API key to this bot as a secret named ANTHROPIC_API_KEY (the bot's Secrets tab), or\n" +
-    "- sign in with their own Claude subscription once, themselves, in a terminal on the machine running bott:\n" +
-    `  docker exec -it ${container} claude\n` +
-    "  then type /login and follow the steps. The sign-in stays on that computer."
+    "- sign in with their own Claude subscription once for all their bots: Settings › Model, choose " +
+    "My Claude plan, and press Sign in. The sign-in stays on this machine."
   );
 }
 

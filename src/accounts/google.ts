@@ -97,6 +97,7 @@ export interface GoogleLoginOptions {
  * before anyone on the allow list gets a session.
  */
 export class GoogleLogin {
+  readonly kind = "google";
   readonly origin: string;
   readonly host: string;
   private readonly clientId: string;

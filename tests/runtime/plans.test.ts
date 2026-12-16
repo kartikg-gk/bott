@@ -174,9 +174,7 @@ describe("subscription plans", () => {
     const turn = await runPlanTurn(ws, "claude-plan", "hi", options());
     expect(turn.outcome).toBe("failed");
     expect(turn.text).toBe(planSignInHelp("claude-plan", "bott-bot-abc"));
-    expect(planSignInHelp("codex-plan", "c1")).toContain(
-      "docker exec -it c1 codex login --device-auth",
-    );
+    expect(planSignInHelp("codex-plan")).toContain("press Sign in");
     expect(signedOut("Please log in to continue")).toBe(true);
     expect(signedOut("tests failed")).toBe(false);
   });

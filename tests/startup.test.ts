@@ -110,6 +110,73 @@ describe.each(backends)("%s backend", (kind) => {
     expect(gateway?.hosted).toBe(true);
   });
 
+  it("signs the one person on this computer in with the install's key", async () => {
+    const env = {
+      BOTT_AUTH: "local",
+      BOTT_STATE_DIR: folder(),
+      BOTT_PORT: "8790",
+      BOTT_MASTER_KEY: KEY,
+      BOTT_WEB_TOKEN: TOKEN,
+    };
+    const server = await start(env);
+    const ask = (path: string, init: RequestInit & { cookie?: string } = {}) =>
+      server.handler(
+        new Request(`http://127.0.0.1:8790${path}`, {
+          ...init,
+          headers: { host: "127.0.0.1:8790", ...(init.cookie ? { cookie: init.cookie } : {}) },
+        }),
+      );
+    expect(await (await ask("/auth/session")).json()).toEqual({ mode: "local", email: null });
+    const locked = await ask("/api/bots");
+    expect(locked.status).toBe(401);
+    expect((await locked.json()).error).toMatch(/desktop app/);
+    // Without the install's key, or with another, nobody gets in.
+    const refusals = ["/auth/login", "/auth/login?key=wrong-key-of-some-length"];
+    for (const path of refusals) expect([path, (await ask(path)).status]).toEqual([path, 403]);
+    // No Google round trip: the key alone opens a session, then the page loads.
+    const login = await ask(`/auth/login?key=${TOKEN}`);
+    expect([login.status, login.headers.get("location")]).toEqual([302, "/"]);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] as string;
+    expect(cookie).toMatch(/^gateway_session=.{43}$/);
+    expect(await (await ask("/auth/session", { cookie })).json()).toEqual({
+      mode: "local",
+      email: "this computer",
+    });
+    expect((await ask("/api/bots", { cookie })).status).toBe(200);
+    // Everything a signed-in account has, such as choosing its own model.
+    expect((await ask("/api/account/model", { cookie })).status).toBe(200);
+    // Signing in again is the same account, not a second one.
+    const again = await ask(`/auth/login?key=${TOKEN}`);
+    const second = (again.headers.get("set-cookie") ?? "").split(";")[0] as string;
+    const accounts = server.accounts;
+    if (!accounts) throw new Error("no account store");
+    const [first, other] = [cookie, second].map((c) => c.split("=")[1]);
+    expect((await accounts.session(first))?.id).toBe((await accounts.session(other))?.id);
+    // Another site may not post to it.
+    const posted = await server.handler(
+      new Request("http://127.0.0.1:8790/api/bots", {
+        method: "POST",
+        headers: { host: "127.0.0.1:8790", origin: "https://elsewhere.example.test", cookie },
+        body: "{}",
+      }),
+    );
+    expect(posted.status).toBe(403);
+  });
+
+  it("refuses local sign-in without its key, or anywhere but this computer", async () => {
+    const base = { BOTT_AUTH: "local", BOTT_STATE_DIR: folder(), BOTT_MASTER_KEY: KEY };
+    await expect(
+      startServer(readConfig(base), { env: base, db: database(kind).db }),
+    ).rejects.toThrow(/BOTT_WEB_TOKEN/);
+    const away = { ...base, BOTT_WEB_TOKEN: TOKEN, BOTT_ORIGIN: "https://bott.example.test" };
+    await expect(
+      startServer(readConfig(away), { env: away, db: database(kind).db }),
+    ).rejects.toThrow(/this computer/);
+    expect(() => readConfig({ ...base, BOTT_HOSTED: "1", BOTT_INSTANCE: "ab".repeat(16) })).toThrow(
+      /Google/,
+    );
+  });
+
   it("counts accounts made after the start among the gateways a runner covers", async () => {
     const env = {
       BOTT_HOSTED: "1",

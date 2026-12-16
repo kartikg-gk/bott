@@ -41,7 +41,7 @@ export interface Config {
   instance: string;
   /** The person the page acts for in token mode; existing databases hold their first person. */
   actor: number;
-  auth: "token" | "google";
+  auth: "token" | "google" | "local";
   /** The public origin of the page, for Google sign-in and app connections. */
   origin: string | null;
   /** The address that runs this server; it may always sign in. */
@@ -114,8 +114,15 @@ export const SETTINGS: Setting[] = [
   { name: "BOTT_DATABASE", about: "SQLite file when D1 is not configured" },
   { name: "BOTT_INSTANCE", about: "32 hex characters naming this deployment; required hosted" },
   { name: "BOTT_ACTOR", about: "Person id the page acts for in token mode", example: "1" },
-  { name: "BOTT_AUTH", about: "token (one person, local only) or google; google when hosted" },
-  { name: TOKEN_VARIABLE, about: "Token for the page in token mode, 16 characters or more" },
+  {
+    name: "BOTT_AUTH",
+    about: "token or local (one person on this computer) or google; google when hosted",
+  },
+  {
+    name: TOKEN_VARIABLE,
+    about:
+      "Token for the page in token mode, or the key that opens local sign-in; 16 characters or more",
+  },
   { name: MASTER_KEY_VARIABLE, about: "32 random bytes as base64; seals saved keys and tokens" },
   { name: "BOTT_ORIGIN", about: "Public origin of the page, such as https://bott.example.com" },
   { name: CLIENT_ID_VARIABLE, about: "Google OAuth client for sign-in" },
@@ -327,7 +334,8 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
     given?.toLowerCase() ??
     createHash("sha256").update(`bott-instance:${stateDir}`).digest("hex").slice(0, 32);
 
-  const auth = choice(env, "BOTT_AUTH", ["token", "google"]) ?? (hosted ? "google" : "token");
+  const auth =
+    choice(env, "BOTT_AUTH", ["token", "google", "local"]) ?? (hosted ? "google" : "token");
   if (hosted && auth !== "google") {
     throw new ConfigError("Hosted mode signs people in with Google; set BOTT_AUTH=google");
   }

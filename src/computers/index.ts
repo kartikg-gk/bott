@@ -1,7 +1,7 @@
 import { localWorkspace, type Workspace } from "../agent/tools/workspace.ts";
 import type { Bot } from "../bots/bots.ts";
 import { daytonaComputer } from "./daytona.ts";
-import { dockerComputer } from "./docker.ts";
+import { dockerComputer, signInVolume } from "./docker.ts";
 import { e2bComputer } from "./e2b.ts";
 import { type ComputerSettings, computerName } from "./settings.ts";
 
@@ -31,6 +31,7 @@ export const makeComputer: ComputerFactory = (settings, place) => {
         hostRoot: place.hostRoot,
         memoryDir: place.memoryDir,
         network: settings.sandboxNetwork,
+        signInVolume: signInVolume(place.instance),
       });
     case "daytona":
       return daytonaComputer({

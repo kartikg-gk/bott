@@ -61,7 +61,12 @@ const clock = (seconds) =>
 
 // ---------- talking to the server ----------
 
-const auth = { mode: null, email: null, token: localStorage.getItem("bott.token") };
+const auth = {
+  mode: null,
+  email: null,
+  local: false,
+  token: localStorage.getItem("bott.token"),
+};
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -343,6 +348,7 @@ async function boot() {
     );
     return;
   }
+  if (session.mode === "local" && !session.email) return gateLocal(app);
   if (session.mode === "google" && !session.email) return gateGoogle(app);
   if (session.mode === "bearer") {
     auth.mode = "bearer";
@@ -355,7 +361,9 @@ async function boot() {
       return gateToken(app, "That token was not accepted.");
     }
   } else {
+    // Local sign-in is one account on this computer; the page treats it as a signed-in account.
     auth.mode = "google";
+    auth.local = session.mode === "local";
     auth.email = session.email;
   }
   await start();
@@ -389,6 +397,27 @@ function gateGoogle(app) {
           },
           "Sign in with Google",
         ),
+      ),
+    ),
+  );
+}
+
+function gateLocal(app) {
+  // In the desktop app, opening its sign-in address again is all it takes.
+  if (window.bott?.signIn) {
+    window.bott.signIn();
+    return;
+  }
+  clear(
+    app,
+    h(
+      "div",
+      { class: "gate" },
+      h(
+        "div",
+        { class: "card" },
+        brand(),
+        h("p", { class: "muted" }, "Open bott from its desktop app, or its tray menu, to sign in."),
       ),
     ),
   );
@@ -515,9 +544,11 @@ function drawSide() {
         { class: state.view === "settings" ? "on" : "", onclick: () => go("#/settings") },
         "Settings",
       ),
-      auth.mode === "google"
-        ? h("button", { onclick: signOut }, `Sign out ${auth.email ?? ""}`)
-        : h("button", { onclick: forgetToken }, "Forget token"),
+      auth.local
+        ? null
+        : auth.mode === "google"
+          ? h("button", { onclick: signOut }, `Sign out ${auth.email ?? ""}`)
+          : h("button", { onclick: forgetToken }, "Forget token"),
     ),
   );
 }
@@ -2640,15 +2671,125 @@ async function showSettings(asked) {
 const PROVIDERS = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" };
 /** Subscription plans: the whole turn runs in a coding CLI on the bot's own computer. */
 const PLAN_CHOICES = {
-  "claude-plan": {
-    label: "My Claude plan (Claude Code)",
-    signIn: "docker exec -it <bot's container> claude   then type /login",
-  },
-  "codex-plan": {
-    label: "My ChatGPT plan (Codex)",
-    signIn: "docker exec -it <bot's container> codex login --device-auth",
-  },
+  "claude-plan": { label: "My Claude plan (Claude Code)" },
+  "codex-plan": { label: "My ChatGPT plan (Codex)" },
 };
+
+/** Whether the plan is signed in on this machine, and a way to sign it in from here when not. */
+function planSignIn(id) {
+  const box = h("div", { class: "stack" }, h("p", { class: "muted small" }, "Checking sign-in…"));
+  const check = async () => {
+    let found;
+    try {
+      found = await get(`/api/account/plans/${id}`);
+    } catch (error) {
+      clear(box, h("p", { class: "muted small" }, error.message));
+      return;
+    }
+    if (found.signedIn) {
+      clear(box, h("p", null, "Signed in. All your bots use this sign-in."));
+      return;
+    }
+    const again = h(
+      "button",
+      { class: "btn small", type: "button", onclick: check },
+      "Check again",
+    );
+    if (found.signedIn === null) {
+      clear(box, h("p", null, found.problem ?? "The sign-in could not be checked."), again);
+      return;
+    }
+    const steps = h("div", { class: "stack" });
+    const start = h(
+      "button",
+      {
+        class: "btn primary small",
+        type: "button",
+        onclick: async () => {
+          start.disabled = true;
+          clear(steps, h("p", { class: "muted small" }, "Starting the sign-in…"));
+          const login = await attempt(() => send("POST", `/api/account/plans/${id}/sign-in`, {}));
+          start.disabled = false;
+          if (!login) {
+            clear(steps);
+            return;
+          }
+          const link = h(
+            "p",
+            null,
+            "1. Open ",
+            h(
+              "a",
+              { href: login.url, target: "_blank", rel: "noopener noreferrer" },
+              "the sign-in page",
+            ),
+            " and sign in with your plan's account.",
+          );
+          if (!login.needsCode) {
+            clear(
+              steps,
+              link,
+              h(
+                "p",
+                null,
+                "2. Enter this code there: ",
+                h("code", null, login.code),
+                " ",
+                copyButton(login.code),
+              ),
+              h(
+                "p",
+                { class: "muted small" },
+                "3. When the site says you're done, press Check again.",
+              ),
+            );
+            return;
+          }
+          const code = h("input", {
+            autocomplete: "off",
+            spellcheck: "false",
+            placeholder: "Code",
+          });
+          const said = h("span", { class: "muted small grow" });
+          const submit = h(
+            "button",
+            {
+              class: "btn primary small",
+              type: "button",
+              onclick: async () => {
+                submit.disabled = true;
+                said.textContent = "Signing in…";
+                const done = await attempt(() =>
+                  send("POST", `/api/account/plans/${id}/code`, { code: code.value.trim() }),
+                );
+                submit.disabled = false;
+                said.textContent = "";
+                if (done) check();
+              },
+            },
+            "Finish",
+          );
+          clear(
+            steps,
+            link,
+            h("p", null, "2. Copy the code the site shows and paste it here:"),
+            h("div", { class: "row" }, code, said, submit),
+          );
+        },
+      },
+      "Sign in",
+    );
+    clear(
+      box,
+      h("p", null, "Not signed in yet. Sign in once for all your bots."),
+      h("div", { class: "row" }, start, again),
+      steps,
+    );
+  };
+  void check();
+  return box;
+}
+
 const MODEL_HINTS = {
   "claude-plan": "default",
   "codex-plan": "default",
@@ -2697,12 +2838,13 @@ async function settingsModel(body) {
           null,
           `Each message goes to ${plan.label.replace(/^My /, "your ")} on the bot's own computer, which does the whole turn with its own tools. bott's approvals and app tools don't apply inside it, and scheduled or background work can't use it.`,
         ),
+        current.provider === provider.value
+          ? planSignIn(provider.value)
+          : h("p", { class: "muted small" }, "Save to choose it, then sign in here."),
         h(
           "p",
           { class: "muted small" },
-          "Sign in once yourself, in a terminal on the machine running bott: ",
-          h("code", null, plan.signIn),
-          ". The sign-in stays on that computer; bott never sees it. Leave the model as default to let it choose.",
+          "The sign-in stays on this machine; bott never sees it. Leave the model as default to let it choose.",
         ),
       );
       model.placeholder = MODEL_HINTS[provider.value];

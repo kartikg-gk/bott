@@ -5,6 +5,7 @@ import {
   type RunResult,
   type Workspace,
 } from "../agent/tools/workspace.ts";
+import { DOCKER_DOWN, dockerDown, ensureImage, ImageError } from "./image.ts";
 import { posixFiles, type Shell } from "./posix.ts";
 import { quote } from "./shell.ts";
 
@@ -20,6 +21,19 @@ export const CLAUDE_HOME = "/claude";
 
 /** The volume that holds a container's Claude Code sign-in. */
 export const claudeVolume = (container: string): string => `${container}-claude`;
+
+/**
+ * The volume every bot of one account shares for its coding CLIs' sign-ins, so the person signs
+ * in once for all their bots.
+ */
+export const signInVolume = (instance: string): string =>
+  `bott-${instance
+    .slice(0, 8)
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, "-")}-sign-in`;
+
+/** What a container was made with: image, sign-in volume, network mode, and whether notes are writable. */
+export const MADE_WITH = `{{.Image}}|{{.Config.Image}}|{{range .Mounts}}{{if eq .Destination "${CLAUDE_HOME}"}}{{.Name}}{{end}}{{end}}|{{.HostConfig.NetworkMode}}|{{range .Mounts}}{{if eq .Destination "${MEMORY_MOUNT}"}}{{.RW}}{{end}}{{end}}`;
 
 export interface CliResult {
   code: number | null;
@@ -73,6 +87,8 @@ export interface DockerOptions {
   memoryDir: string;
   /** Whether the container may reach the network. */
   network: "open" | "closed";
+  /** The volume holding the CLIs' sign-ins; without one, the container gets a volume of its own. */
+  signInVolume?: string;
   cli?: DockerCli;
 }
 
@@ -93,53 +109,51 @@ function bind(source: string, target: string, readOnly: boolean): string {
  */
 export function dockerComputer(opts: DockerOptions): Workspace {
   const cli = opts.cli ?? dockerCli;
+  const volume = opts.signInVolume ?? claudeVolume(opts.name);
   let starting: Promise<void> | undefined;
   /** Set once a start was tried, so stopping knows there may be something to stop. */
   let touched = false;
 
-  /** A container's network is fixed when it is made, so one made otherwise must be recreated. */
-  async function verifyNetwork(): Promise<void> {
-    const found = await cli(["inspect", "--format", "{{.HostConfig.NetworkMode}}", opts.name]);
-    if (found.code !== 0)
-      throw new ComputerError(`Docker would not report the network mode of ${opts.name}`);
-    const closed = found.stdout.toString("utf8").trim() === "none";
-    if (closed !== (opts.network === "closed")) {
-      throw new ComputerError(
-        `${opts.name} was made with its network ${closed ? "closed" : "open"}, but the setting is ${opts.network}; delete it so it is made again`,
-      );
-    }
-  }
-
-  async function verifyMounts(): Promise<void> {
-    const found = await cli(["inspect", "--format", "{{json .Mounts}}", opts.name]);
-    if (found.code !== 0)
-      throw new ComputerError(`Docker would not list the mounts of ${opts.name}`);
-    let readOnly = false;
-    try {
-      const mounts = JSON.parse(found.stdout.toString("utf8")) as {
-        Destination?: string;
-        RW?: boolean;
-      }[];
-      readOnly = mounts.some((m) => m.Destination === MEMORY_MOUNT && m.RW === false);
-    } catch {
-      throw new ComputerError(`Docker would not list the mounts of ${opts.name}`);
-    }
-    if (!readOnly) {
-      throw new ComputerError(
-        `${opts.name} can write to its notes; delete it so it is made again with ${MEMORY_MOUNT} read-only`,
-      );
-    }
+  /**
+   * Whether a container is out of date: made from another image or an older pull of it, without the shared sign-in
+   * volume, with another network setting or with notes it could write. Its files live on this machine and its sign-ins in a volume, so it is safe to remake.
+   */
+  async function outdated(imageId: string | null): Promise<boolean> {
+    const found = await cli(["inspect", "--format", MADE_WITH, opts.name]);
+    if (found.code !== 0) return false;
+    const [made, image, mounted, network, writable] = found.stdout
+      .toString("utf8")
+      .trim()
+      .split("|");
+    return (
+      image !== opts.image ||
+      (imageId !== null && made !== imageId) ||
+      mounted !== volume ||
+      (network === "none") !== (opts.network === "closed") ||
+      writable !== "false"
+    );
   }
 
   async function start(): Promise<void> {
     touched = true;
     await mkdir(opts.hostRoot, { recursive: true });
     await mkdir(opts.memoryDir, { recursive: true });
-    const state = await cli(["inspect", "--format", "{{.State.Running}}", opts.name]);
+    let imageId: string | null;
+    try {
+      imageId = await ensureImage(cli, opts.image);
+    } catch (error) {
+      if (error instanceof ImageError) throw new ComputerError(error.message);
+      throw error;
+    }
+    let state = await cli(["inspect", "--format", "{{.State.Running}}", opts.name]);
+    if (state.code !== 0 && dockerDown(state)) throw new ComputerError(DOCKER_DOWN);
+    if (state.code === 0 && (await outdated(imageId))) {
+      const removed = await cli(["rm", "-f", opts.name]);
+      if (removed.code !== 0) throw new ComputerError(`Docker could not remake ${opts.name}`);
+      state = { ...state, code: 1 };
+    }
     let result: CliResult;
     if (state.code === 0) {
-      await verifyNetwork();
-      await verifyMounts();
       if (state.stdout.toString("utf8").trim() === "true") return;
       result = await cli(["start", opts.name]);
     } else {
@@ -163,9 +177,11 @@ export function dockerComputer(opts: DockerOptions): Workspace {
           "--mount",
           bind(opts.memoryDir, MEMORY_MOUNT, true),
           "--mount",
-          `type=volume,source=${claudeVolume(opts.name)},target=${CLAUDE_HOME}`,
+          `type=volume,source=${volume},target=${CLAUDE_HOME}`,
           "-e",
           `CLAUDE_CONFIG_DIR=${CLAUDE_HOME}`,
+          "-e",
+          `CODEX_HOME=${CLAUDE_HOME}/codex`,
           "-w",
           CONTAINER_ROOT,
           opts.image,
@@ -176,6 +192,7 @@ export function dockerComputer(opts: DockerOptions): Workspace {
       );
     }
     if (result.code !== 0) {
+      if (dockerDown(result)) throw new ComputerError(DOCKER_DOWN);
       throw new ComputerError(
         `Docker could not run ${opts.name} from ${opts.image}; is Docker up and the image there?`,
       );
@@ -259,8 +276,8 @@ export function dockerComputer(opts: DockerOptions): Workspace {
       if (result.code !== 0 && !result.stderr.includes("No such container")) {
         throw new ComputerError(`Docker could not delete ${opts.name}`);
       }
-      // The Claude Code sign-in belongs to this computer, so it goes with it.
-      await cli(["volume", "rm", "-f", claudeVolume(opts.name)]);
+      // A sign-in of this computer's own goes with it; the account's shared one stays.
+      if (!opts.signInVolume) await cli(["volume", "rm", "-f", claudeVolume(opts.name)]);
     },
   };
 }

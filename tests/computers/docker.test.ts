@@ -8,6 +8,7 @@ import {
   CONTAINER_ROOT,
   type DockerCli,
   dockerComputer,
+  MADE_WITH,
   MEMORY_MOUNT,
 } from "../../src/computers/docker.ts";
 import { SCRIPTS } from "../../src/computers/posix.ts";
@@ -31,21 +32,23 @@ const fail = (stderr = "", code = 1): CliResult => ({
   timedOut: false,
 });
 
+/** How a container made with the test's own settings describes itself. */
+const madeAs = (image = "debian:bookworm-slim", network = "none", writable = "false") =>
+  ok(`sha256:made|${image}|bott-bot-main-abc-claude|${network}|${writable}\n`);
+
 /** A docker CLI that answers by the first argument and keeps every call. */
 function fakeDocker(answers: Record<string, (args: string[]) => CliResult>) {
   const calls: string[][] = [];
   const cli: DockerCli = async (args) => {
     calls.push(args);
-    const key = args[0] === "inspect" ? `inspect ${args[2]}` : (args[0] as string);
-    return answers[key]?.(args) ?? ok();
+    const key =
+      args[0] === "inspect" ? (args[2] === MADE_WITH ? "made" : `inspect ${args[2]}`) : args[0];
+    const answer = answers[key as string];
+    if (answer) return answer(args);
+    return key === "made" ? madeAs() : ok();
   };
   return { cli, calls };
 }
-
-const RO_MOUNT = JSON.stringify([
-  { Destination: CONTAINER_ROOT, RW: true },
-  { Destination: MEMORY_MOUNT, RW: false },
-]);
 
 function computer(cli: DockerCli, network: "open" | "closed" = "closed") {
   return dockerComputer({
@@ -69,12 +72,7 @@ describe("docker secrets", () => {
       if (args[0] === "inspect" && args[2] === "{{.State.Running}}") {
         return { code: 0, stdout: Buffer.from("true"), stderr: "", timedOut: false };
       }
-      if (args[0] === "inspect" && args[2] === "{{.HostConfig.NetworkMode}}") {
-        return { code: 0, stdout: Buffer.from("none"), stderr: "", timedOut: false };
-      }
-      if (args[0] === "inspect") {
-        return { code: 0, stdout: Buffer.from(RO_MOUNT), stderr: "", timedOut: false };
-      }
+      if (args[0] === "inspect" && args[2] === MADE_WITH) return madeAs();
       return { code: 0, stdout: Buffer.alloc(0), stderr: "", timedOut: false };
     };
     await computer(cli).run("env", { ...opts(), secrets: { SERVICE_TOKEN: "tok-value" } });
@@ -135,25 +133,15 @@ describe("docker computer", () => {
   it("reuses a running container and starts a stopped one", async () => {
     const running = fakeDocker({
       "inspect {{.State.Running}}": () => ok("true\n"),
-      "inspect {{json .Mounts}}": () => ok(RO_MOUNT),
-      "inspect {{.HostConfig.NetworkMode}}": () => ok("none\n"),
     });
     await computer(running.cli).run("x", opts());
-    expect(running.calls.map((c) => c[0])).toEqual(["inspect", "inspect", "inspect", "exec"]);
+    expect(running.calls.map((c) => c[0])).toEqual(["inspect", "inspect", "exec"]);
 
     const stopped = fakeDocker({
       "inspect {{.State.Running}}": () => ok("false\n"),
-      "inspect {{json .Mounts}}": () => ok(RO_MOUNT),
-      "inspect {{.HostConfig.NetworkMode}}": () => ok("none\n"),
     });
     await computer(stopped.cli).run("x", opts());
-    expect(stopped.calls.map((c) => c[0])).toEqual([
-      "inspect",
-      "inspect",
-      "inspect",
-      "start",
-      "exec",
-    ]);
+    expect(stopped.calls.map((c) => c[0])).toEqual(["inspect", "inspect", "start", "exec"]);
   });
 
   it("creates containers with the network open unless it is closed", async () => {
@@ -170,32 +158,43 @@ describe("docker computer", () => {
     }
   });
 
-  it("refuses a container whose network does not match the setting", async () => {
-    for (const [network, mode] of [
-      ["closed", "bridge"],
-      ["open", "none"],
-    ] as const) {
+  it("remakes a container made with another image, network or writable notes", async () => {
+    for (const made of [
+      madeAs("bott-computer:old"),
+      madeAs("debian:bookworm-slim", "bridge"),
+      madeAs("debian:bookworm-slim", "none", "true"),
+      ok("sha256:made|debian:bookworm-slim|bott-bot-main-abc-old|none|false"),
+    ]) {
+      let removed = false;
       const { cli, calls } = fakeDocker({
         "inspect {{.State.Running}}": () => ok("true\n"),
-        "inspect {{.HostConfig.NetworkMode}}": () => ok(`${mode}\n`),
-        "inspect {{json .Mounts}}": () => ok(RO_MOUNT),
+        made: () => made,
+        rm: () => {
+          removed = true;
+          return ok();
+        },
       });
-      await expect(computer(cli, network).run("x", opts())).rejects.toThrow(
-        `bott-bot-main-abc was made with its network ${mode === "none" ? "closed" : "open"}, but the setting is ${network}`,
+      await computer(cli).run("x", opts());
+      expect(removed).toBe(true);
+      expect(calls.findIndex((c) => c[0] === "rm")).toBeLessThan(
+        calls.findIndex((c) => c[0] === "run"),
       );
-      expect(calls.some((c) => c[0] === "exec")).toBe(false);
     }
   });
 
-  it("refuses a container whose notes are writable", async () => {
+  it("keeps a container made with the current settings", async () => {
+    const { cli, calls } = fakeDocker({ "inspect {{.State.Running}}": () => ok("true\n") });
+    await computer(cli).run("x", opts());
+    expect(calls.some((c) => c[0] === "rm" || c[0] === "run")).toBe(false);
+  });
+
+  it("says plainly when Docker is not running", async () => {
     const { cli } = fakeDocker({
-      "inspect {{.HostConfig.NetworkMode}}": () => ok("none\n"),
-      "inspect {{.State.Running}}": () => ok("true\n"),
-      "inspect {{json .Mounts}}": () =>
-        ok(JSON.stringify([{ Destination: MEMORY_MOUNT, RW: true }])),
+      "inspect {{.State.Running}}": () =>
+        fail("failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine"),
     });
     await expect(computer(cli).run("x", opts())).rejects.toThrow(
-      "bott-bot-main-abc can write to its notes; delete it so it is made again with /bot/memory read-only",
+      "Docker isn't running. Start Docker Desktop, then try again.",
     );
   });
 

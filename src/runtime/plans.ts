@@ -188,20 +188,16 @@ export function signedOut(text: string): boolean {
 }
 
 /** The help shown when the CLI cannot work yet. */
-export function planSignInHelp(plan: PlanName, container: string): string {
+export function planSignInHelp(plan: PlanName, _container?: string): string {
   if (plan === "codex-plan") {
     return (
-      "Codex is not signed in on this bot's computer yet. Sign in once with your ChatGPT plan, " +
-      "yourself, in a terminal on the machine running bott:\n" +
-      `  docker exec -it ${container} codex login --device-auth\n` +
-      "and follow the steps. The sign-in stays on that computer; bott never sees it."
+      "Codex is not signed in yet. Open Settings › Model and press Sign in: you get a link and a " +
+      "code to enter on OpenAI's site, once for all your bots."
     );
   }
   return (
-    "Claude Code is not signed in on this bot's computer yet. Sign in once with your Claude plan, " +
-    "yourself, in a terminal on the machine running bott:\n" +
-    `  docker exec -it ${container} claude\n` +
-    "then type /login and follow the steps. The sign-in stays on that computer; bott never sees it."
+    "Claude Code is not signed in yet. Open Settings › Model and press Sign in: you get a link, " +
+    "and you paste back the code it shows, once for all your bots."
   );
 }
 

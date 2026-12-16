@@ -8,7 +8,7 @@ describe("computer settings", () => {
   it("default to this machine", () => {
     expect(computerSettings({})).toEqual({
       executor: "local",
-      dockerImage: "debian:bookworm-slim",
+      dockerImage: "ghcr.io/kartikg-gk/bott-computer:latest",
       dockerMemory: "2g",
       daytonaTarget: null,
       daytonaSnapshot: null,
