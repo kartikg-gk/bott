@@ -11,6 +11,7 @@ import type { ComputerSettings } from "../computers/settings.ts";
 import type { Database } from "../db/database.ts";
 import { SqliteDatabase } from "../db/sqlite.ts";
 import type { LimitsConfig } from "../limits/limits.ts";
+import { isPlan } from "../runtime/plans.ts";
 import type { ProviderFactory } from "../runtime/sessions.ts";
 import { type AppsSeam, NO_APPS } from "./apps.ts";
 import { Gateway, type GatewayOptions } from "./gateway.ts";
@@ -104,6 +105,15 @@ export class AccountGateways {
           const { registry, keys } = opts.browsers;
           const id = runtime.account.id;
           gateway.sessions.browser = new BotBrowser(registry, id, () => keys.load(id));
+        }
+        if (!opts.fixed) {
+          const { store } = opts;
+          const instance = runtime.instance;
+          gateway.sessions.plan = async () => {
+            const row = await store.account(instance);
+            const plan = row?.provider;
+            return isPlan(plan) ? { plan, model: row?.model ?? null } : null;
+          };
         }
         const computerKeys = opts.computerKeys;
         if (computerKeys) {

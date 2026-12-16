@@ -19,6 +19,7 @@ import type { Fetch } from "./apps/http.ts";
 import { BrowserKeys } from "./browser/keys.ts";
 import { BrowserRegistry } from "./browser/registry.ts";
 import { ComputerKeys } from "./computers/keys.ts";
+import { computerSettings } from "./computers/settings.ts";
 import { type Config, ConfigError, type Env, PROVIDER_KEYS } from "./config.ts";
 import { createDatabase, D1_VARIABLES, type Database } from "./db/database.ts";
 import { ensureSchema } from "./db/schema.ts";
@@ -234,6 +235,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
     gateways = built;
     const models = new AccountModels(store, {
       busy: (account) => built.busy(account),
+      plans: (config.computer ?? computerSettings({})).executor === "docker",
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
     });
     const handler = createApp({

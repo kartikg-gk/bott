@@ -672,7 +672,7 @@ async function showChat(botId) {
 }
 
 function chatSubtitle(bot) {
-  const model = state.model?.model ? ` · ${state.model.model}` : "";
+  const model = modelName() ? ` · ${modelName()}` : "";
   return `${bot.chief ? "Leads the team" : bot.role}${model}`;
 }
 
@@ -881,6 +881,8 @@ const STEP_WORDS = {
 function stepLabel(tool) {
   const name = String(tool ?? "");
   if (STEP_WORDS[name]) return STEP_WORDS[name];
+  // Steps a subscription plan's CLI took come already named, such as "Codex: command".
+  if (name.includes(": ")) return name;
   const cut = name.indexOf("_");
   const app = (cut > 0 ? name.slice(0, cut) : name).toLowerCase();
   const action =
@@ -1140,7 +1142,7 @@ function composer(bot) {
         { type: "button", class: "btn small", onclick: () => picker.click() },
         "Attach file",
       ),
-      h("span", { class: "cost grow" }, state.model?.model ?? ""),
+      h("span", { class: "cost grow" }, modelName()),
       h("button", { type: "submit", class: "btn accent" }, "Send"),
     ),
   );
@@ -1355,7 +1357,7 @@ function finishRun(run, result) {
   run.status = result.status ?? "completed";
   run.answer = result.answer ?? (run.partial || null);
   if (result.usage && typeof result.usage.cost_usd === "number") run.cost = result.usage.cost_usd;
-  run.model = state.model?.model ?? null;
+  run.model = modelName() || null;
   run.abort.abort();
   for (const approval of run.approvals) approval.decided ||= false;
   soon();
@@ -2636,11 +2638,31 @@ async function showSettings(asked) {
 }
 
 const PROVIDERS = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" };
+/** Subscription plans: the whole turn runs in a coding CLI on the bot's own computer. */
+const PLAN_CHOICES = {
+  "claude-plan": {
+    label: "My Claude plan (Claude Code)",
+    signIn: "docker exec -it <bot's container> claude   then type /login",
+  },
+  "codex-plan": {
+    label: "My ChatGPT plan (Codex)",
+    signIn: "docker exec -it <bot's container> codex login --device-auth",
+  },
+};
 const MODEL_HINTS = {
+  "claude-plan": "default",
+  "codex-plan": "default",
   anthropic: "claude-sonnet-5-5",
   openai: "gpt-5",
   openrouter: "anthropic/claude-haiku-5.5",
 };
+
+/** The model the account's bots use, by its plan's name when it chose a subscription plan. */
+function modelName() {
+  const plan = PLAN_CHOICES[state.model?.provider];
+  if (plan) return plan.label;
+  return state.model?.model ?? "";
+}
 
 async function settingsModel(body) {
   const current = await get("/api/account/model");
@@ -2648,9 +2670,10 @@ async function settingsModel(body) {
   const provider = h(
     "select",
     null,
-    Object.entries(PROVIDERS).map(([id, label]) =>
-      h("option", { value: id, selected: current.provider === id }, label),
-    ),
+    [
+      ...Object.entries(PROVIDERS),
+      ...(current.plans ?? []).map((id) => [id, PLAN_CHOICES[id]?.label ?? id]),
+    ].map(([id, label]) => h("option", { value: id, selected: current.provider === id }, label)),
   );
   const model = h("input", {
     value: current.model ?? "",
@@ -2658,7 +2681,33 @@ async function settingsModel(body) {
   });
   const key = h("input", { type: "password", autocomplete: "off" });
   const keyNote = h("span", { class: "muted small" });
+  const keyField = h("label", { class: "field" }, "API key", key);
+  const planNote = h("div", { class: "notice" });
+  const isPlan = () => Object.hasOwn(PLAN_CHOICES, provider.value);
   const refresh = () => {
+    const plan = PLAN_CHOICES[provider.value];
+    keyField.classList.toggle("hidden", Boolean(plan));
+    keyNote.classList.toggle("hidden", Boolean(plan));
+    planNote.classList.toggle("hidden", !plan);
+    if (plan) {
+      clear(
+        planNote,
+        h(
+          "p",
+          null,
+          `Each message goes to ${plan.label.replace(/^My /, "your ")} on the bot's own computer, which does the whole turn with its own tools. bott's approvals and app tools don't apply inside it, and scheduled or background work can't use it.`,
+        ),
+        h(
+          "p",
+          { class: "muted small" },
+          "Sign in once yourself, in a terminal on the machine running bott: ",
+          h("code", null, plan.signIn),
+          ". The sign-in stays on that computer; bott never sees it. Leave the model as default to let it choose.",
+        ),
+      );
+      model.placeholder = MODEL_HINTS[provider.value];
+      return;
+    }
     const saved = current.keys.includes(provider.value);
     key.placeholder = saved
       ? "Key saved — leave empty to keep it"
@@ -2692,8 +2741,9 @@ async function settingsModel(body) {
         h("label", { class: "field" }, "Provider", provider),
         h("label", { class: "field" }, "Model ID", model),
       ),
-      h("label", { class: "field" }, "API key", key),
+      keyField,
       keyNote,
+      planNote,
       h(
         "div",
         { class: "row" },
@@ -2703,12 +2753,12 @@ async function settingsModel(body) {
           {
             class: "btn primary",
             onclick: async () => {
-              status.textContent = "Checking the key…";
+              status.textContent = isPlan() ? "Saving…" : "Checking the key…";
               const body2 = {
                 provider: provider.value,
                 model: model.value.trim() || MODEL_HINTS[provider.value],
               };
-              if (key.value.trim()) body2.key = key.value.trim();
+              if (key.value.trim() && !isPlan()) body2.key = key.value.trim();
               const saved = await attempt(() => send("PUT", "/api/account/model", body2));
               status.textContent = saved ? "Saved" : "";
               if (saved) {

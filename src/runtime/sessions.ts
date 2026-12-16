@@ -24,7 +24,7 @@ import { fileTools } from "../agent/tools/files.ts";
 import { shellTool } from "../agent/tools/shell.ts";
 import type { Workspace } from "../agent/tools/workspace.ts";
 import { errorOutput, type ToolOutput, type ToolSpec } from "../agent/tools.ts";
-import { type TranscriptEntry, textOf } from "../agent/transcript.ts";
+import { emptyUsage, type TranscriptEntry, textOf } from "../agent/transcript.ts";
 import { type BotApps, LOAD_PLUGIN } from "../apps/access.ts";
 import { type Bot, botRoot, MEMORY_FILES, systemAddition, workspaceDir } from "../bots/bots.ts";
 import type { FolderMirror } from "../bots/folders.ts";
@@ -53,6 +53,7 @@ import type { Store } from "../store/store.ts";
 import { observeEvent } from "../tracing.ts";
 import { SetupError } from "./errors.ts";
 import { answerOwnCall, OWN_TOOL_NAMES, ownTools } from "./ownTools.ts";
+import { PLANS, type PlanName, runPlanTurn } from "./plans.ts";
 import {
   MAX_NOTICE_TEXT,
   NOTIFY,
@@ -171,6 +172,8 @@ interface Built {
 class Live {
   listener: ((event: SessionEvent) => void) | undefined;
   busy = false;
+  /** Stops the turn a subscription plan's CLI is running for this session, if any. */
+  stopPlan: AbortController | undefined;
 
   constructor(
     readonly session: AgentSession,
@@ -181,6 +184,8 @@ class Live {
     /** The provider and model it was opened with, which decide how long it is kept. */
     readonly provider: string,
     readonly model: string,
+    /** Nobody is watching its runs: a schedule, watcher or background job. */
+    readonly unattended = false,
   ) {
     void this.pump();
   }
@@ -234,6 +239,11 @@ export class SessionManager {
    * whatever composes the server. Without it the server's own key settings are used.
    */
   computerKey: (() => Promise<ComputerKey | null>) | undefined;
+  /**
+   * The account's subscription plan when it chose one as its bots' model; set by whatever
+   * composes the server. A plan hands each whole turn to that plan's CLI on the bot's computer.
+   */
+  plan: (() => Promise<{ plan: PlanName; model: string | null } | null>) | undefined;
   /** The service the account's key was last seen for; it decides which sandbox bots get. */
   private chosen: ComputerProvider | null = null;
   /** How many progress notes each run has posted. */
@@ -419,7 +429,9 @@ export class SessionManager {
   /** Stops the route's running prompt, if any. */
   async abort(route: Route): Promise<void> {
     const current = await this.current(route.id);
-    await this.live.get(keyOf(current))?.session.request("abort");
+    const live = this.live.get(keyOf(current));
+    live?.stopPlan?.abort();
+    await live?.session.request("abort");
   }
 
   async state(route: Route): Promise<RouteState> {
@@ -1105,6 +1117,7 @@ export class SessionManager {
       this.now(),
       provider.id,
       opts.model,
+      opts.unattended === true,
     );
     return made;
   }
@@ -1188,6 +1201,8 @@ export class SessionManager {
 
   /** Sends one prompt and waits for it to settle, passing each event on. */
   private async run(live: Live, text: string, onEvent?: EventObserver): Promise<Answer> {
+    const chosen = await this.plan?.();
+    if (chosen) return this.planRun(live, chosen.plan, chosen.model, text, onEvent);
     const source: EventSource = { session: live.session, bot: live.botId };
     const details: ReplyDetails = { steps: [], approvals: [] };
     const settled = new Promise<Answer>((resolve) => {
@@ -1221,6 +1236,120 @@ export class SessionManager {
       throw new Error(reply.error ?? "The prompt was refused.");
     }
     return settled;
+  }
+
+  /**
+   * Hands one message to the account's subscription plan: its CLI does the whole turn on the
+   * bot's computer, and what it did comes back as the run's steps.
+   */
+  private async planRun(
+    live: Live,
+    plan: PlanName,
+    model: string | null,
+    text: string,
+    onEvent?: EventObserver,
+  ): Promise<Answer> {
+    const source: EventSource = { session: live.session, bot: live.botId };
+    const tell = (event: SessionEvent) => {
+      try {
+        onEvent?.(event, source);
+      } catch {
+        // A failing observer must not stop the run.
+      }
+    };
+    const { label, short } = PLANS[plan];
+    if (live.unattended) {
+      return {
+        text:
+          `This bot's model is ${label}, which works only while you are in a conversation. ` +
+          "Scheduled and background work needs a model with an API key; choose one under " +
+          "Settings › Model.",
+        outcome: "failed",
+      };
+    }
+    if (this.settings.executor !== "docker") {
+      return {
+        text:
+          `${label} runs only on Docker computers, on the machine running bott. Choose a model ` +
+          "with an API key under Settings › Model.",
+        outcome: "failed",
+      };
+    }
+    const bot = await this.store.bot(live.botId);
+    if (!bot) return { text: "The bot was deleted.", outcome: "failed" };
+    const state = (await live.session.request("get_state")).data as SessionState;
+    tell({
+      type: "notice",
+      text:
+        `Working on ${label} through ${short} on this bot's computer. bott's approvals and app ` +
+        "tools don't apply inside it; its steps show here when it finishes.",
+    });
+    const stop = new AbortController();
+    live.stopPlan = stop;
+    let turn: Awaited<ReturnType<typeof runPlanTurn>>;
+    try {
+      turn = await runPlanTurn(this.workspaceFor(bot), plan, text, {
+        session: state.sessionId,
+        container: computerName(this.store.ctx.instance, bot.id),
+        model,
+        signal: stop.signal,
+      });
+    } catch (error) {
+      turn = {
+        text: `${short} could not be started: ${error instanceof Error ? error.message : String(error)}`,
+        outcome: "failed",
+        steps: [],
+      };
+    } finally {
+      live.stopPlan = undefined;
+    }
+    const details: ReplyDetails = { steps: [], approvals: [] };
+    turn.steps.forEach((step, i) => {
+      const callId = `plan-${i + 1}`;
+      const input = step.detail ? { detail: step.detail } : {};
+      tell({
+        type: "tool_execution_start",
+        callId,
+        toolCallId: callId,
+        name: step.tool,
+        toolName: step.tool,
+        input,
+      });
+      const end: SessionEvent = {
+        type: "tool_execution_end",
+        callId,
+        toolCallId: callId,
+        name: step.tool,
+        toolName: step.tool,
+        result: {
+          role: "tool",
+          callId,
+          name: step.tool,
+          content: [{ type: "text", text: step.detail }],
+          isError: step.failed,
+        },
+        isError: step.failed,
+      };
+      noteDetail(details, end);
+      tell(end);
+    });
+    if (turn.text) {
+      tell({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: turn.text }],
+          model: label,
+          usage: emptyUsage(),
+          stop: turn.outcome === "completed" ? "end" : "error",
+        },
+      });
+    }
+    return {
+      text: turn.text,
+      outcome: turn.outcome,
+      ...(details.steps.length > 0 ? { details } : {}),
+    };
   }
 
   /** Saves where the route's session is and which model it used. */

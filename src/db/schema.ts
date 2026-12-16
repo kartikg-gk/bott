@@ -104,7 +104,7 @@ async function ensureHosted(db: Database): Promise<void> {
   await mark(db);
 }
 
-/** Brings the database to schema 21. Safe to repeat. */
+/** Brings the database to schema 22. Safe to repeat. */
 export async function ensureSchema(db: Database): Promise<void> {
   if (db instanceof SqliteDatabase) await ensureFile(db);
   else await ensureHosted(db);

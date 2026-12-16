@@ -2,6 +2,7 @@ import { anthropicProvider } from "../agent/providers/anthropic.ts";
 import { openAICompatibleProvider } from "../agent/providers/openai.ts";
 import { type RetryOptions, withRetry } from "../agent/providers/retry.ts";
 import type { FetchFn, ModelProvider, StreamEvent } from "../agent/providers/types.ts";
+import { isPlan, PLAN_DEFAULT_MODEL, PLANS, type PlanName } from "../runtime/plans.ts";
 import { HttpError } from "./http.ts";
 import { SealError } from "./sealing.ts";
 import type { AccountStore } from "./store.ts";
@@ -26,18 +27,23 @@ export interface ModelSettings {
   model: string | null;
   /** Providers with a saved key; the keys themselves never leave the server. */
   keys: string[];
+  /** The subscription plans this server can run, which need no key here. */
+  plans: string[];
 }
 
 export interface AccountModelsOptions {
   fetch?: FetchFn;
   /** True while any of the account's bots is working; credentials stay fixed until it ends. */
   busy?: (account: string) => boolean;
+  /** Whether bots' computers here can run a subscription plan's CLI (Docker computers). */
+  plans?: boolean;
 }
 
 /** Each person's model choice and provider keys: checked with the provider, then sealed. */
 export class AccountModels {
   private readonly fetch: FetchFn;
   private readonly busy: (account: string) => boolean;
+  private readonly plans: boolean;
 
   constructor(
     readonly store: AccountStore,
@@ -45,6 +51,7 @@ export class AccountModels {
   ) {
     this.fetch = opts.fetch ?? fetch;
     this.busy = opts.busy ?? (() => false);
+    this.plans = opts.plans === true;
   }
 
   async settings(account: string): Promise<ModelSettings> {
@@ -53,6 +60,7 @@ export class AccountModels {
       provider: row?.provider ?? null,
       model: row?.model ?? null,
       keys: await this.store.names(account, "model"),
+      plans: this.plans ? Object.keys(PLANS) : [],
     };
   }
 
@@ -106,6 +114,8 @@ export class AccountModels {
       throw new HttpError(400, "Invalid model settings");
     }
     const { provider, model, key } = body;
+    if (isPlan(provider))
+      return this.savePlan(account, provider, model, Object.hasOwn(body, "key"));
     if (!known(provider) || typeof model !== "string" || !MODEL_ID.test(model)) {
       throw new HttpError(400, "Choose an available provider and a valid model ID");
     }
@@ -125,6 +135,26 @@ export class AccountModels {
     }
     this.requireIdle(account);
     await this.store.setModel(account, provider, model, hasKey ? (key as string) : undefined);
+    return this.settings(account);
+  }
+
+  /** Chooses a subscription plan: its CLI signs in on the bot's computer, so no key comes here. */
+  private async savePlan(
+    account: string,
+    plan: PlanName,
+    model: unknown,
+    hasKey: boolean,
+  ): Promise<ModelSettings> {
+    if (!this.plans) {
+      throw new HttpError(400, "Subscription plans work only where bots have Docker computers");
+    }
+    if (hasKey) throw new HttpError(400, "A plan signs in on the bot's computer; send no key");
+    const chosen = model === undefined || model === "" ? PLAN_DEFAULT_MODEL : model;
+    if (typeof chosen !== "string" || !MODEL_ID.test(chosen)) {
+      throw new HttpError(400, "Choose a valid model ID, or leave it empty");
+    }
+    this.requireIdle(account);
+    await this.store.setModel(account, plan, chosen);
     return this.settings(account);
   }
 
@@ -159,6 +189,12 @@ export async function resolveAccountModel(
   const row = await store.account(account);
   const name = row?.provider;
   const model = row?.model;
+  if (isPlan(name)) {
+    throw new Error(
+      `This account's model is ${PLANS[name].label}, which works only in conversations. ` +
+        "Choose a model with an API key under Settings › Model for this.",
+    );
+  }
   if (!known(name) || !model) {
     throw new Error("Pick a model and add its key under Account settings");
   }

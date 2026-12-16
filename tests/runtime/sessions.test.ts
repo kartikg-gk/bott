@@ -9,7 +9,9 @@ import type {
   StreamEvent,
 } from "../../src/agent/providers/types.ts";
 import { RECAP_NOTE } from "../../src/agent/recap.ts";
+import type { SessionEvent } from "../../src/agent/session.ts";
 import { THINKING_BUDGETS } from "../../src/agent/thinking.ts";
+import type { Workspace } from "../../src/agent/tools/workspace.ts";
 import { emptyUsage, textOf } from "../../src/agent/transcript.ts";
 import { type Bot, botRoot } from "../../src/bots/bots.ts";
 import { rememberSession, savedSession } from "../../src/bots/profiles.ts";
@@ -238,6 +240,85 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(sessions.workspaceFor({ ...(await store.chief()), chief: true }).root).toBe(
       SANDBOX_ROOT,
     );
+  });
+
+  it("hands each whole turn to the account's subscription plan on the bot's computer", async () => {
+    const { store, config } = await setup(false, {
+      computer: computerSettings({ executor: "docker" }),
+    });
+    const { factory, requests } = scripted();
+    const commands: string[] = [];
+    const files = new Map<string, string>();
+    const report = [
+      JSON.stringify({ type: "thread.started", thread_id: "01a27aba-af1a-7dc2-a593-f228de501770" }),
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "command_execution", command: "npm test", exit_code: 0 },
+      }),
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "agent_message", text: "All green." },
+      }),
+    ].join("\n");
+    const ws = {
+      root: "/workspace",
+      realpath: async (given: string) => `/workspace/${given}`,
+      readFile: async (path: string) => Buffer.from(files.get(path) ?? ""),
+      writeFile: async (path: string, data: string | Buffer) => {
+        files.set(path, String(data));
+      },
+      run: async (command: string) => {
+        commands.push(command);
+        return { code: 0, stdout: report, stderr: "", timedOut: false };
+      },
+      stop: async () => {},
+      remove: async () => {},
+    } as unknown as Workspace;
+    const sessions = new SessionManager(config, store, factory, () => ws);
+    managers.push(sessions);
+    sessions.plan = async () => ({ plan: "codex-plan", model: null });
+    const route = await store.conversation(1, 1);
+    const events: SessionEvent[] = [];
+    const answer = await sessions.prompt(route, "run the tests", {
+      onEvent: (e) => events.push(e),
+    });
+    expect(answer).toEqual({
+      text: "All green.",
+      outcome: "completed",
+      details: { steps: [{ tool: "Codex: command", failed: false }], approvals: [] },
+    });
+    expect(requests).toHaveLength(0);
+    expect(commands[0]).toContain("codex exec --json");
+    expect(files.get("/workspace/.bott/plan-task.md")).toBe("run the tests");
+    expect(events.map((e) => e.type)).toEqual([
+      "notice",
+      "tool_execution_start",
+      "tool_execution_end",
+      "message_end",
+    ]);
+
+    await sessions.prompt(route, "again");
+    expect(commands[1]).toContain("codex exec resume 01a27aba-af1a-7dc2-a593-f228de501770");
+  });
+
+  it("keeps runs nobody watches and other computers off a subscription plan", async () => {
+    const { store, config } = await setup();
+    const { factory } = scripted();
+    const sessions = new SessionManager(config, store, factory);
+    managers.push(sessions);
+    sessions.plan = async () => ({ plan: "claude-plan", model: null });
+    const route = await store.conversation(1, 1);
+    const answer = await sessions.prompt(route, "hi");
+    expect(answer.outcome).toBe("failed");
+    expect(answer.text).toContain("runs only on Docker computers");
+
+    const scheduled = await sessions.background(route, await store.chief(), "nightly", {
+      readOnly: false,
+      signal: new AbortController().signal,
+      unattended: true,
+    });
+    expect(scheduled.outcome).toBe("failed");
+    expect(scheduled.text).toContain("works only while you are in a conversation");
   });
 
   it("switching bot gives the route that bot's session", async () => {

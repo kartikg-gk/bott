@@ -42,7 +42,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     await Promise.all(open.splice(0).map((db) => db.close()));
   });
 
-  async function fresh(opts: { busy?: () => boolean } = {}) {
+  async function fresh(opts: { busy?: () => boolean; plans?: boolean } = {}) {
     const { db } = database(kind);
     open.push(db);
     const store = await AccountStore.open(db, "realm-1", KEY);
@@ -70,6 +70,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       provider: null,
       model: null,
       keys: [],
+      plans: [],
     });
   });
 
@@ -85,7 +86,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       { provider, model: "test-model", key: "test-provider-key" },
       signedIn,
     );
-    expect(saved).toEqual({ provider, model: "test-model", keys: [provider] });
+    expect(saved).toEqual({ provider, model: "test-model", keys: [provider], plans: [] });
     expect(JSON.stringify(saved)).not.toContain("test-provider-key");
     expect(checks.map((c) => [c.url, c.key])).toEqual([[url, "test-provider-key"]]);
     const [check] = checks;
@@ -145,7 +146,12 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     ).toMatchObject({ status: 400, message: "Add a key for this provider before choosing it" });
     await models.save(account, { provider: "anthropic", model: "m", key: "k" }, signedIn);
     const changed = await models.save(account, { provider: "anthropic", model: "m2" }, signedIn);
-    expect(changed).toEqual({ provider: "anthropic", model: "m2", keys: ["anthropic"] });
+    expect(changed).toEqual({
+      provider: "anthropic",
+      model: "m2",
+      keys: ["anthropic"],
+      plans: [],
+    });
     expect(checks).toHaveLength(1);
   });
 
@@ -224,6 +230,7 @@ describe.each(backends)("%s backend", (kind: Backend) => {
       provider: null,
       model: null,
       keys: [],
+      plans: [],
     });
     expect(await refused(models.remove(account, "nobody"))).toMatchObject({
       status: 404,
@@ -293,6 +300,30 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     await expect(resolveAccountModel(other, account)).rejects.toThrow(
       "A saved key would not open with the master key of this server",
     );
+  });
+
+  it("chooses a subscription plan without a key, only where Docker computers run it", async () => {
+    const off = await fresh();
+    const alice = await off.id("alice");
+    expect((await off.models.settings(alice)).plans).toEqual([]);
+    const notHere = await refused(
+      off.models.save(alice, { provider: "claude-plan", model: "default" }, signedIn),
+    );
+    expect(notHere.status).toBe(400);
+
+    const { models, id, checks, store } = await fresh({ plans: true });
+    const bob = await id("bob");
+    expect((await models.settings(bob)).plans).toEqual(["claude-plan", "codex-plan"]);
+    const saved = await models.save(bob, { provider: "codex-plan", model: "" }, signedIn);
+    expect(saved).toMatchObject({ provider: "codex-plan", model: "default", keys: [] });
+    expect(checks).toHaveLength(0);
+    await models.save(bob, { provider: "claude-plan", model: "sonnet" }, signedIn);
+    expect((await models.settings(bob)).model).toBe("sonnet");
+    const withKey = await refused(
+      models.save(bob, { provider: "claude-plan", model: "sonnet", key: "sk-x" }, signedIn),
+    );
+    expect(withKey.status).toBe(400);
+    await expect(resolveAccountModel(store, bob)).rejects.toThrow(/works only in conversations/);
   });
 
   it("lists every available provider", () => {

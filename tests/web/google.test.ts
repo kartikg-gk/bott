@@ -126,6 +126,7 @@ describe.each(backends)("%s backend", (kind) => {
       provider: null,
       model: null,
       keys: [],
+      plans: [],
     });
   });
 
