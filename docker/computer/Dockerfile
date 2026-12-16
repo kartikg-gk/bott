@@ -1,4 +1,4 @@
-# A bot's computer with Claude Code and Codex on it. Build it once, then point bott at it:
+# A bot's computer with the Claude and ChatGPT coding CLIs on it. Build it once, then point bott at it:
 #   docker build -t bott-computer docker/computer
 #   BOTT_DOCKER_IMAGE=bott-computer
 FROM node:22-bookworm-slim
@@ -9,8 +9,8 @@ RUN apt-get update \
 
 RUN npm install -g @anthropic-ai/claude-code @openai/codex && npm cache clean --force
 
-# Claude Code and Codex keep their settings and sign-in here; bott mounts a volume of its own on it.
+# Both CLIs keep their settings and sign-in here; bott mounts a volume of its own on it.
 ENV CLAUDE_CONFIG_DIR=/claude
-ENV CODEX_HOME=/claude/codex
-RUN mkdir -p /claude/codex /workspace
+ENV CODEX_HOME=/claude/chatgpt
+RUN mkdir -p /claude/chatgpt /workspace
 WORKDIR /workspace

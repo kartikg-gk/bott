@@ -181,7 +181,7 @@ export function dockerComputer(opts: DockerOptions): Workspace {
           "-e",
           `CLAUDE_CONFIG_DIR=${CLAUDE_HOME}`,
           "-e",
-          `CODEX_HOME=${CLAUDE_HOME}/codex`,
+          `CODEX_HOME=${CLAUDE_HOME}/chatgpt`,
           "-w",
           CONTAINER_ROOT,
           opts.image,

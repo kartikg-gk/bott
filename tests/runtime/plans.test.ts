@@ -143,9 +143,9 @@ describe("subscription plans", () => {
     expect(claude).toContain("claude -p --output-format stream-json");
     expect(claude).toContain("--resume 11111111-aaaa-bbbb");
     expect(claude).toContain("--model sonnet");
-    const codex = planCommand("codex-plan", "01a27aba-af1a", null);
-    expect(codex).toContain("codex exec resume 01a27aba-af1a --json");
-    expect(codex).not.toContain(" -m ");
+    const chatgpt = planCommand("codex-plan", "01a27aba-af1a", null);
+    expect(chatgpt).toContain("codex exec resume 01a27aba-af1a --json");
+    expect(chatgpt).not.toContain(" -m ");
     expect(planCommand("claude-plan", "x; rm -rf /", "default")).not.toContain("--resume");
     expect(planCommand("codex-plan", null, "default")).not.toContain("-m default");
     expect(planCommand("codex-plan", null, "$(evil)")).not.toContain("evil");

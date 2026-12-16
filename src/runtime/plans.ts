@@ -232,7 +232,7 @@ export function planCommand(plan: PlanName, thread: string | null, model: string
     `command -v ${program} >/dev/null 2>&1 || { echo ${MISSING}; exit 127; }`,
     // Containers made before the sign-in volume existed have no such variables set.
     `export CLAUDE_CONFIG_DIR="$${"{"}CLAUDE_CONFIG_DIR:-${CLI_HOME}}"`,
-    `export CODEX_HOME="$${"{"}CODEX_HOME:-${CLI_HOME}/codex}"`,
+    `export CODEX_HOME="$${"{"}CODEX_HOME:-${CLI_HOME}/chatgpt}"`,
     'mkdir -p "$CLAUDE_CONFIG_DIR" "$CODEX_HOME"',
     run.filter(Boolean).join(" "),
     "code=$?",

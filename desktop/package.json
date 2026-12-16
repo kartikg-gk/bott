@@ -1,7 +1,7 @@
 {
   "name": "bott-desktop",
   "productName": "bott",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "bott on the desktop: a window on its own bott server, which it starts and keeps running",
   "type": "module",

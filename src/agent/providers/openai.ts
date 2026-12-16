@@ -142,12 +142,12 @@ export function openAICompatibleProvider(options: OpenAICompatibleOptions): Mode
           }
           const choice = ((chunk.choices as Json[] | undefined) ?? [])[0];
           if (!choice) continue;
-          const delta = (choice.delta ?? {}) as Json;
-          if (typeof delta.content === "string" && delta.content) {
-            text += delta.content;
-            yield { type: "text_delta", text: delta.content };
+          const piece = (choice.delta ?? {}) as Json;
+          if (typeof piece.content === "string" && piece.content) {
+            text += piece.content;
+            yield { type: "text_delta", text: piece.content };
           }
-          for (const part of (delta.tool_calls as Json[] | undefined) ?? []) {
+          for (const part of (piece.tool_calls as Json[] | undefined) ?? []) {
             const index = Number(part.index ?? 0);
             const slot = calls.get(index) ?? { id: "", name: "", args: "" };
             const fn = (part.function ?? {}) as Json;

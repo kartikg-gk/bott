@@ -155,7 +155,7 @@ describe("signing a plan in", () => {
     expect(status.signedIn).toBe(false);
     expect(status.command).toBe(
       `docker run --rm -it --mount type=volume,source=${signInVolume(instance)},target=/claude ` +
-        "-e CLAUDE_CONFIG_DIR=/claude -e CODEX_HOME=/claude/codex bott-computer claude auth login",
+        "-e CLAUDE_CONFIG_DIR=/claude -e CODEX_HOME=/claude/chatgpt bott-computer claude auth login",
     );
     expect(signInVolume(instance)).toBe("bott-0a1b2c3d-sign-in");
     const run = calls.find((c) => c[0] === "run") as string[];

@@ -190,20 +190,20 @@ export function anthropicProvider(options: AnthropicOptions): ModelProvider {
             }
             case "content_block_delta": {
               const slot = open.get(index);
-              const delta = (event.delta ?? {}) as Json;
+              const piece = (event.delta ?? {}) as Json;
               if (!slot) break;
-              if (delta.type === "text_delta") {
-                const text = String(delta.text ?? "");
+              if (piece.type === "text_delta") {
+                const text = String(piece.text ?? "");
                 slot.text += text;
                 yield { type: "text_delta", text };
-              } else if (delta.type === "thinking_delta") {
-                const text = String(delta.thinking ?? "");
+              } else if (piece.type === "thinking_delta") {
+                const text = String(piece.thinking ?? "");
                 slot.text += text;
                 yield { type: "thinking_delta", text };
-              } else if (delta.type === "signature_delta") {
-                slot.signature += String(delta.signature ?? "");
-              } else if (delta.type === "input_json_delta") {
-                slot.text += String(delta.partial_json ?? "");
+              } else if (piece.type === "signature_delta") {
+                slot.signature += String(piece.signature ?? "");
+              } else if (piece.type === "input_json_delta") {
+                slot.text += String(piece.partial_json ?? "");
               }
               break;
             }
@@ -238,7 +238,7 @@ export function anthropicProvider(options: AnthropicOptions): ModelProvider {
               break;
             }
             case "message_delta": {
-              const delta = (event.delta ?? {}) as Json;
+              const piece = (event.delta ?? {}) as Json;
               const u = (event.usage ?? {}) as Json;
               if (u.output_tokens !== undefined) usage.output = Number(u.output_tokens);
               // These counts are running totals, so a later one replaces the first.
@@ -246,7 +246,7 @@ export function anthropicProvider(options: AnthropicOptions): ModelProvider {
                 usage.cacheRead = Number(u.cache_read_input_tokens);
               if (u.cache_creation_input_tokens !== undefined)
                 usage.cacheWrite = Number(u.cache_creation_input_tokens);
-              if (typeof delta.stop_reason === "string") stop = STOP[delta.stop_reason] ?? "end";
+              if (typeof piece.stop_reason === "string") stop = STOP[piece.stop_reason] ?? "end";
               break;
             }
             case "error": {

@@ -145,6 +145,8 @@ describe.each(backends)("%s backend", (kind) => {
     expect((await ask("/api/bots", { cookie })).status).toBe(200);
     // Everything a signed-in account has, such as choosing its own model.
     expect((await ask("/api/account/model", { cookie })).status).toBe(200);
+    // Its bots use containers here, so no sandbox key is asked for.
+    expect((await ask("/api/account/computer", { cookie })).status).toBe(404);
     // Signing in again is the same account, not a second one.
     const again = await ask(`/auth/login?key=${TOKEN}`);
     const second = (again.headers.get("set-cookie") ?? "").split(";")[0] as string;

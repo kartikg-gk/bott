@@ -242,6 +242,7 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
     gateways = built;
     const machine = config.computer ?? computerSettings({});
     const docker = machine.executor === "docker";
+    const remote = machine.executor === "daytona" || machine.executor === "e2b";
     const models = new AccountModels(store, {
       busy: (account) => built.busy(account),
       plans: docker,
@@ -253,7 +254,8 @@ async function googleServer(config: Config, db: Database, opts: StartOptions): P
         login,
         models,
         browser,
-        computer: computerKeys,
+        // An account's own Daytona or E2B key only counts where bots' computers are sandboxes.
+        ...(remote ? { computer: computerKeys } : {}),
         ...(docker ? { plans: new PlanSignIn({ image: machine.dockerImage }) } : {}),
         gateway: (account) => built.gateway(account),
       },

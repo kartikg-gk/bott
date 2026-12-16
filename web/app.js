@@ -2680,11 +2680,24 @@ function planSignIn(id) {
   const box = h("div", { class: "stack" }, h("p", { class: "muted small" }, "Checking sign-in…"));
   const check = async () => {
     let found;
+    // The first check downloads the bot computer (over 1 GB), which takes minutes.
+    const slow = setTimeout(() => {
+      clear(
+        box,
+        h(
+          "p",
+          { class: "muted small" },
+          "Getting the bot computer ready. The first time it downloads over 1 GB, which can take a few minutes…",
+        ),
+      );
+    }, 4000);
     try {
       found = await get(`/api/account/plans/${id}`);
     } catch (error) {
       clear(box, h("p", { class: "muted small" }, error.message));
       return;
+    } finally {
+      clearTimeout(slow);
     }
     if (found.signedIn) {
       clear(box, h("p", null, "Signed in. All your bots use this sign-in."));
@@ -3252,7 +3265,7 @@ async function settingsComputer(body) {
         h(
           "span",
           { class: "grow muted small" },
-          savedLabel ? `A ${savedLabel} key is saved.` : "No key saved.",
+          savedLabel ? `Your ${savedLabel} key is saved.` : "No key saved.",
         ),
         current.saved
           ? h(

@@ -111,7 +111,7 @@ export class PlanSignIn {
       "-e",
       `CLAUDE_CONFIG_DIR=${CLAUDE_HOME}`,
       "-e",
-      `CODEX_HOME=${CLAUDE_HOME}/codex`,
+      `CODEX_HOME=${CLAUDE_HOME}/chatgpt`,
       this.opts.image,
       ...program,
     ];
