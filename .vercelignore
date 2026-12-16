@@ -1,0 +1,13 @@
+# What the hosted build never needs: local data, secrets, build output it makes itself, and the
+# desktop app, whose installer alone is larger than an upload may be.
+node_modules
+.env*
+!.env.example
+*.sqlite3
+dist
+public
+coverage
+.superpowers
+*.md
+docs
+desktop
