@@ -6,7 +6,7 @@ import type { AttemptLimit, CredentialStore, FlowStore } from "./credentials.ts"
 import { linkCodes, MemoryAttempts } from "./credentials.ts";
 import { checkGranolaKey, granolaKeyValid } from "./granola.ts";
 import { AppError, type Fetch, HttpError, NetworkError } from "./http.ts";
-import { checkMailboxKey } from "./mailbox.ts";
+import { checkMailboxKey, MAILBOX_KEY } from "./mailbox.ts";
 import {
   type Client,
   OAUTH_APPS,
@@ -207,8 +207,14 @@ export class AppConnections {
     return app !== undefined && !!this.env[app.clientId] && !!this.env[app.secret];
   }
 
+  /** Set up with the server's own key, so accounts have nothing to add or remove. */
+  byServer(name: string): boolean {
+    return name === "mailbox" && !!this.env[MAILBOX_KEY]?.trim();
+  }
+
   async connected(account: string, name: string): Promise<boolean> {
     if (name === "telegram") return (await this.linkedChat(account)) !== null;
+    if (this.byServer(name)) return true;
     if (!this.names.includes(name) || !this.configured(name)) return false;
     // A row that cannot be read still counts, so the account is told to reconnect.
     return this.opts.credentials.get(account, "app", name).then(
@@ -231,6 +237,7 @@ export class AppConnections {
         saved:
           (await this.opts.credentials.get(caller.account, "app", name).catch(() => "")) !== null,
         keyAuth: name in KEY_APPS,
+        ...(this.byServer(name) ? { byServer: true } : {}),
         ...(name === "telegram" && this.telegramError
           ? { configurationError: this.telegramError }
           : {}),

@@ -148,6 +148,8 @@ export function apiRouter(): ApiRouter {
 /** Turns anything a handler throws into a JSON error; unexpected ones say nothing inside. */
 export function failure(error: unknown): Response {
   if (error instanceof HttpError) return fresh({ error: error.message }, error.status);
+  // The person sees nothing of it, so whoever runs the server must.
+  console.error("A request failed:", error);
   return fresh({ error: "Something went wrong on the server" }, 500);
 }
 

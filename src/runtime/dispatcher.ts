@@ -611,6 +611,7 @@ export class Dispatcher {
       let reason = COULD_NOT_START;
       if (err instanceof SetupError) reason = err.message;
       else if (!active.started) console.warn("A task could not start:", err);
+      else console.warn("A task stopped partway:", err);
       await this.deliver(route, active.started ? INTERRUPTED : reason).catch(() => {});
     } finally {
       await this.closeJoining(active);

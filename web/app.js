@@ -2965,7 +2965,9 @@ async function settingsApps(body) {
   const apps = await get("/api/apps");
   const tiles = apps.map((app) => {
     let action;
-    if (app.connected) {
+    if (app.byServer) {
+      action = h("span", { class: "muted small" }, "Ready on this server");
+    } else if (app.connected) {
       action = h(
         "button",
         {

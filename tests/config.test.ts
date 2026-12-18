@@ -93,6 +93,7 @@ describe("reading the settings from the environment", () => {
         BOTT_MEMORY: "on",
         BOTT_MEMORY_EXTRACT: "on",
         BOTT_QDRANT_URL: "http://localhost:6333",
+        OPENAI_API_KEY: "sk-test",
       },
       { home: HOME },
     );
@@ -158,6 +159,7 @@ describe("reading the settings from the environment", () => {
       [{ BOTT_PROVIDER: "elsewhere" }, /BOTT_PROVIDER/],
       [{ BOTT_EXECUTOR: "vm" }, /BOTT_EXECUTOR/],
       [{ BOTT_MEMORY: "perhaps" }, /BOTT_MEMORY/],
+      [{ BOTT_MEMORY: "on" }, /OPENAI_API_KEY/],
       [{ BOTT_ATTEMPT_MAX_MICROS: "[1]" }, /BOTT_ATTEMPT_MAX_MICROS/],
       [{ BOTT_HOSTED: "1" }, /BOTT_INSTANCE/],
       [{ BOTT_HOSTED: "1", BOTT_INSTANCE: "c".repeat(32), BOTT_AUTH: "token" }, /Google/],

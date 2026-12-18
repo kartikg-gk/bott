@@ -226,6 +226,10 @@ export const SETTINGS: Setting[] = [
   { name: "BOTT_TELEGRAM_APP_TOKEN", about: "Telegram bot that sends messages for bots" },
   { name: "BOTT_COMPOSIO_API_KEY", about: "Composio project key; offers Slack, Jira and more" },
   {
+    name: "BOTT_MACHINEMAIL_API_KEY",
+    about: "MachineMail key that gives every account's bots their own email address",
+  },
+  {
     name: "BOTT_OCR",
     about: "off to stop reading text from images and scanned pages",
     example: "on",
@@ -388,6 +392,10 @@ export function readConfig(env: Env = process.env, opts: ReadOptions = {}): Conf
       { hosted },
     ),
   );
+  // Without this every page would fail later, when the first account opens its memory.
+  if (memory.enabled && !text(env, "OPENAI_API_KEY")) {
+    throw new ConfigError("BOTT_MEMORY: set OPENAI_API_KEY for embeddings, or switch memory off");
+  }
 
   const owner = text(env, "BOTT_OWNER_EMAIL")?.toLowerCase() ?? null;
   if (owner !== null && !/^[^\s@,]+@[^\s@,]+$/.test(owner)) {

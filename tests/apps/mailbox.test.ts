@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { KEY_APPS } from "../../src/apps/connections.ts";
 import { UNTRUSTED } from "../../src/apps/http.ts";
-import { checkMailboxKey, mailbox } from "../../src/apps/mailbox.ts";
+import { checkMailboxKey, MAILBOX_KEY, mailbox } from "../../src/apps/mailbox.ts";
 import { APPS, AppRunner } from "../../src/apps/registry.ts";
 import { fakeFetch, json, status } from "../support/fakeFetch.ts";
 
@@ -44,6 +44,23 @@ describe("mailbox", () => {
       ["mailbox_send", false, true],
       ["mailbox_reply", false, true],
     ]);
+  });
+
+  it("uses the server's own key for every account when one is set", async () => {
+    expect(mailbox.configured({ [MAILBOX_KEY]: KEY })).toBe(true);
+    const fetcher = fakeFetch({ [`POST ${API}/inboxes`]: () => json(INBOX, { status: 201 }) });
+    const apps = new AppRunner({
+      fetch: fetcher,
+      env: { [MAILBOX_KEY]: KEY },
+      accessToken: async () => {
+        throw new Error("no account key should be asked for");
+      },
+      available: async () => true,
+    });
+    expect(parse(await apps.run("mailbox_address", {}, "Ada", undefined, BOT))).toEqual({
+      email: INBOX.email,
+    });
+    expect(fetcher.seen[0]?.headers.get("authorization")).toBe(`Bearer ${KEY}`);
   });
 
   it("asks for the bot's inbox by a key made from the bot, so the same inbox comes back", async () => {

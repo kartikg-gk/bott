@@ -305,6 +305,24 @@ describe.each(backends)("%s backend", (kind: Backend) => {
     expect(listed[0]?.bots).toContainEqual({ id: bot.id, name: "Writer", enabled: true });
   });
 
+  it("bot email set up with the server's key is ready for every account", async () => {
+    const { connections, caller, bot } = await setup(
+      {},
+      {
+        ...ENV,
+        BOTT_MACHINEMAIL_API_KEY: "mm_live_abcdefghijklmnopqrstuvwxyz012345",
+      },
+    );
+    expect(await connections.connected("acct", "mailbox")).toBe(true);
+    expect(await connections.grant(caller, "mailbox", bot.id, { enabled: true })).toEqual({
+      enabled: true,
+    });
+    const mail = (await connections.list(caller)).find((a) => a.id === "mailbox");
+    expect(mail).toMatchObject({ connected: true, byServer: true });
+    const plain = await setup();
+    expect(await plain.connections.connected("acct", "mailbox")).toBe(false);
+  });
+
   it("disconnecting clears grants and asks the provider to revoke", async () => {
     const { connections, caller, store, bot, credentials, fetcher } = await setup({
       "DELETE https://api.github.com/applications/gh-id/grant": () =>

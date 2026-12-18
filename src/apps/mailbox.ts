@@ -1,16 +1,19 @@
 /**
- * A bot's own email inbox at MachineMail, reached with the account's pasted key. Every bot asks
- * for its inbox with an idempotency key made from its id, so the first call creates the inbox
- * and every later call gets the same one back, with no table of our own. A bot only ever
+ * A bot's own email inbox at MachineMail. A key set on the server serves every account; without
+ * one, each account pastes its own. Every bot asks for its inbox with an idempotency key made
+ * from its id, so the first call creates the inbox and every later call gets the same one back,
+ * with no table of our own. A bot only ever
  * reaches its own inbox. Incoming mail is read through the provider's cleaned text and trust
  * level, never its raw HTML.
  */
 import { z } from "zod";
-import type { App, AppContext } from "./app.ts";
+import { type App, type AppContext, envSet } from "./app.ts";
 import { AppError, bearer, type Fetch, HttpError, jsonOutput, request } from "./http.ts";
 import { offset, text, tool } from "./schema.ts";
 
 const API = "https://api.machinemail.dev/v0";
+/** The server's own MachineMail key; when set, every account's bots use it. */
+export const MAILBOX_KEY = "BOTT_MACHINEMAIL_API_KEY";
 /** Characters of a message body handed over per read. */
 const SLICE = 4000;
 /** Characters of a preview shown beside each message in a list. */
@@ -163,9 +166,9 @@ function sent(inbox: Inbox, body: Item | null): string {
 export const mailbox: App = {
   name: "mailbox",
   tools,
-  configured: () => false,
+  configured: (env) => envSet(env, MAILBOX_KEY),
   async run(ctx, name, a) {
-    const headers = bearer(await ctx.token());
+    const headers = bearer(ctx.env[MAILBOX_KEY]?.trim() || (await ctx.token()));
     const call: Call = (method, path, opts = {}) =>
       request<Item>(ctx.fetch, method, `${API}${path}`, { headers, ...opts });
     const inbox = await inboxFor(ctx, call);
